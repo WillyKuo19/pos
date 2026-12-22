@@ -1163,7 +1163,8 @@ function adminSettings() {
       <h4>資料備份</h4>
       <p class="muted" style="margin-top:0">所有資料只存在這台 iPad 裡。每個瀏覽器的資料是分開的，請固定用同一個 App 打開（直接連接出單機時就是 Star webPRNT Browser），並定期匯出備份（建議每天日結時）。</p>
       <p>上次備份：<b>${S.lastBackup ? fmtTime(S.lastBackup) : '從未備份'}</b></p>
-      <div class="row"><button class="btn pri" data-act="backup">匯出備份</button><button class="btn" data-act="restore">從備份還原</button><button class="btn" data-act="restoreText">貼上備份文字</button></div>
+      <div class="row"><button class="btn pri" data-act="backup">匯出備份</button><button class="btn" data-act="restore">從備份還原</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn" data-act="backupText">複製備份文字</button><button class="btn" data-act="restoreText">貼上備份文字</button></div>
       <input type="file" id="rfile" accept=".json,application/json" style="display:none">
       <h4 style="margin-top:22px">危險操作</h4>
       <div class="row"><button class="btn bad" data-act="wipeSales">清除所有營業紀錄</button><button class="btn bad" data-act="wipeAll">全部重設</button></div>
@@ -1179,24 +1180,30 @@ function testJob() {
   return [J.align('center'), J.txt(S.settings.shopName, { w: 2, h: 2, b: true }), J.txt('出單機測試'), J.feed(1),
   J.txt(' 桌號 A1 ', { w: 3, h: 3, b: true, inv: true }), J.align('left'), J.txt('|' + '-'.repeat(paperCols() - 2) + '|'), J.txt(lr('繁體中文測試：牛肉麵', 'x2')), J.txt(lr('English 123', '$1,234')), J.txt(lr('紅燒牛肉麵（大碗加麵加肉加蛋）', 'x10'), { h: 2, b: true }), J.txt(rule()), J.txt(fmtTime(Date.now())), J.feed(2), J.cut()];
 }
+const backupInfo = d => `菜單 ${d.items.length} 項、桌位 ${d.tables.length} 張、結帳紀錄 ${(d.closed || []).length} 筆`;
 async function backup() {
   const name = `pos-backup-${dayKey(Date.now())}.json`;
   const prev = S.lastBackup;
   S.lastBackup = Date.now();
-  const text = JSON.stringify(S);
-  const blob = new Blob([text], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(S)], { type: 'application/json' });
   const file = new File([blob], name, { type: 'application/json' });
   try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); }
-    else if (IN_STAR) { // App 內的瀏覽器不一定能下載檔案，改用複製文字
-      const k = await modal('匯出備份', `<p style="margin-top:0">按「複製」後，貼到「備忘錄」或傳給自己保存。還原時用「貼上備份文字」。</p><div class="fld"><textarea id="btxt" rows="6" readonly>${h(text)}</textarea></div>`,
-        [{ k: 'no', t: '取消' }, { k: 'ok', t: '複製', cls: 'pri' }],
-        { onBtn: (k, m) => { if (k === 'ok') { const t = $('#btxt', m); t.focus(); t.setSelectionRange(0, t.value.length); if (!document.execCommand('copy')) { toast('複製失敗，請長按文字全選後複製', true); return false; } } } });
-      if (k !== 'ok') { S.lastBackup = prev; return; }
-      save(); render(); toast('已複製，請馬上貼到「備忘錄」保存'); return;
-    } else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
-    save(); render(); toast('備份檔已匯出，請存到「檔案」或傳到雲端');
+    // 只能傳 files：加上 title 或 text 時，iOS 會多分享一個只有標題的小文字檔，容易拿錯
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); }
+    else if (IN_STAR) { S.lastBackup = prev; return backupText(); } // App 內的瀏覽器不一定能下載檔案，改用複製文字
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+    save(); render(); toast(`備份檔已匯出（約 ${Math.max(1, Math.round(blob.size / 1024))} KB），請存到「檔案」或傳到雲端`);
   } catch (e) { S.lastBackup = prev; if (e.name !== 'AbortError') toast('匯出失敗：' + e.message, true); }
+}
+async function backupText() {
+  const prev = S.lastBackup;
+  S.lastBackup = Date.now();
+  const text = JSON.stringify(S);
+  const k = await modal('複製備份文字', `<p style="margin-top:0">${backupInfo(S)}，共 ${text.length.toLocaleString()} 個字。<br>按「複製」後，貼到「備忘錄」或傳到另一台裝置，再用「貼上備份文字」還原。</p><div class="fld"><textarea id="btxt" rows="6" readonly>${h(text)}</textarea></div>`,
+    [{ k: 'no', t: '取消' }, { k: 'ok', t: '複製', cls: 'pri' }],
+    { onBtn: (k, m) => { if (k === 'ok') { const t = $('#btxt', m); t.focus(); t.setSelectionRange(0, t.value.length); if (!document.execCommand('copy')) { toast('複製失敗，請長按文字全選後複製', true); return false; } } } });
+  if (k !== 'ok') { S.lastBackup = prev; return; }
+  save(); render(); toast('已複製，請馬上貼到「備忘錄」保存');
 }
 async function restore(e) {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -1210,9 +1217,10 @@ async function restoreText() {
 }
 async function restoreFrom(text, name) {
   try {
-    const d = JSON.parse(text);
+    let d;
+    try { d = JSON.parse(text); } catch (e) { throw new Error('內容不完整，或不是備份檔（檔名應該是 pos-backup-日期.json）'); }
     if (!d || !Array.isArray(d.items) || !Array.isArray(d.tables)) throw new Error('不是這個 POS 的備份檔');
-    if (!(await ask('從備份還原', `會用「${h(name)}」覆蓋目前所有資料（包含進行中的桌）。確定嗎？`, '覆蓋還原', 'warn'))) return;
+    if (!(await ask('從備份還原', `會用「${h(name)}」覆蓋目前所有資料（包含進行中的桌）。<br>備份內容：${backupInfo(d)}。確定嗎？`, '覆蓋還原', 'warn'))) return;
     S = migrate(d); save(); V.area = S.areas[0]?.id; render(); toast('已還原');
   } catch (err) { toast('還原失敗：' + err.message, true); }
 }
@@ -1298,7 +1306,7 @@ const ACT = {
     const t = tableById(V.editTable); if (S.open[t.id]) return toast('這桌還在用餐中，不能刪除', true);
     if (await ask('刪除桌子', `確定刪除「${h(t.name)}」？`, '刪除', 'warn')) { S.tables = S.tables.filter(x => x !== t); V.editTable = null; save(); render(); }
   },
-  restoreText,
+  backupText, restoreText,
   testPreview: () => showPreview(testJob(), '測試單預覽'),
   testPrint: async () => { if (printRoute() === 'preview') return toast(previewReason(), true); if (await printJob(testJob(), '測試單')) toast('測試單已送出'); },
   wipeSales: async () => { if (await ask('清除營業紀錄', '會刪除所有已結帳訂單和關帳紀錄（菜單、桌位保留）。建議先匯出備份。', '清除', 'warn')) { S.closed = []; S.closings = []; save(); render(); } },
