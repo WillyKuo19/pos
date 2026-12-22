@@ -97,7 +97,9 @@ main{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;view
 .tbl.busy{background:var(--busy-soft);color:var(--busy);border-color:rgba(120,160,235,.8)}
 .tbl.unsent{background:var(--warn-soft);color:#93520c;border-color:rgba(240,170,90,.9)}
 .tbl.unsent::after{content:"";position:absolute;top:8px;right:8px;width:9px;height:9px;border-radius:50%;background:var(--warn);animation:pulse 1.6s infinite}
-.tbl[data-act=openTable]:active{transform:scale(.93)}
+.tbl[data-act=openTable]:active,.tbl[data-act=clearTable]:active{transform:scale(.93)}
+.floor.clearing .tbl{opacity:.35}
+.floor.clearing .tbl.busy,.floor.clearing .tbl.unsent{opacity:1;box-shadow:0 0 0 3px var(--bad),0 12px 28px rgba(160,40,40,.2)}
 .tbl.sel{box-shadow:0 0 0 3px var(--brand2),0 12px 28px rgba(31,122,99,.3),inset 0 1px 0 #fff;z-index:5}
 .tbl.edit{cursor:grab}
 .tbl.dragging{transform:scale(1.06);box-shadow:0 22px 40px rgba(20,40,34,.25),inset 0 1px 0 #fff;z-index:9;transition:transform .3s var(--spring)}
@@ -263,38 +265,81 @@ const fmtTime = t => { const d = new Date(t); return `${d.getFullYear()}/${pad2(
 const hm = t => { const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 
 /* ---------------- 資料 ---------------- */
+// 預設內容：新裝置第一次打開，或按「全部重設」時使用（2026-12-22 取自店裡的設定）。已經在用的裝置不受影響
+const DEFAULTS = {
+  "settings": {"shopName": "我的小店", "printMode": "direct", "printerIp": "", "https": true, "codepage": "utf8", "openDrawer": true, "kitchenBig": true, "cols": 32},
+  "categories": [
+    {"id": "2lgv2cask09", "name": "輕酒精調飲"},
+    {"id": "7as2oo3uaqj", "name": "暢銷特調"},
+    {"id": "ow385tyt0g1", "name": "經典調酒"},
+    {"id": "j4of4qyuuft", "name": "無酒精"},
+    {"id": "6shqj79uyfq", "name": "其他"}
+  ],
+  "optionGroups": [
+    {"id": "zq4rp3efrt3", "name": "加酒精", "required": false, "multi": true, "options": [{"name": "加酒精", "price": 50}]},
+    {"id": "n91s6z663nm", "name": "加價", "required": false, "multi": true, "options": [{"name": "加價20", "price": 20}, {"name": "加價40", "price": 40}, {"name": "減價20", "price": -20}, {"name": "減價40", "price": -40}]}
+  ],
+  "items": [
+    {"id": "9g6phljwdjn", "catId": "2lgv2cask09", "name": "#1威士忌/烏梅/紫蘇", "price": 300, "soldOut": false, "groups": ["zq4rp3efrt3", "n91s6z663nm"]},
+    {"id": "zudvdzwzo9s", "catId": "2lgv2cask09", "name": "#2包種蘭姆酒/櫻桃/焦糖", "price": 300, "soldOut": false, "groups": ["zq4rp3efrt3", "n91s6z663nm"]},
+    {"id": "my37mc60u2t", "catId": "2lgv2cask09", "name": "#3鐵觀音/草本/玫瑰", "price": 300, "soldOut": false, "groups": ["zq4rp3efrt3", "n91s6z663nm"]},
+    {"id": "nn9orvk21d8", "catId": "2lgv2cask09", "name": "#4伯爵蘋果威/可可/香蘭", "price": 300, "soldOut": false, "groups": ["zq4rp3efrt3", "n91s6z663nm"]},
+    {"id": "10r48pr302f", "catId": "2lgv2cask09", "name": "#5金萱琴酒/桂花/藍柑橘", "price": 300, "soldOut": false, "groups": ["zq4rp3efrt3", "n91s6z663nm"]},
+    {"id": "mgex7w747sq", "catId": "7as2oo3uaqj", "name": "夏烏聯名特調", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "q3ab3tk51la", "catId": "7as2oo3uaqj", "name": "桑格利亞", "price": 380, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "4zc36pr8ccb", "catId": "7as2oo3uaqj", "name": "流金", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "pmcp20j8nvb", "catId": "7as2oo3uaqj", "name": "夜宴", "price": 380, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "u4bz3is8ygz", "catId": "7as2oo3uaqj", "name": "微醺茶園", "price": 380, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "zuagz8g9892", "catId": "7as2oo3uaqj", "name": "艷舞", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "x32elip9grt", "catId": "7as2oo3uaqj", "name": "禁果", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "avpdo3t9p6x", "catId": "7as2oo3uaqj", "name": "黑絲絨", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "zw6yz10a0an", "catId": "7as2oo3uaqj", "name": "東京冰茶", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "fzia5m4a7lu", "catId": "7as2oo3uaqj", "name": "聚光", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "m1bgvtuas1s", "catId": "ow385tyt0g1", "name": "Sloe Gin Fizz", "price": 380, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "63nzkkcb4vz", "catId": "ow385tyt0g1", "name": "Paper Plane", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "0xixtvrbhtu", "catId": "ow385tyt0g1", "name": "Adonis", "price": 380, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "66pgvoybqyc", "catId": "ow385tyt0g1", "name": "Sidecar", "price": 380, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "0lf1ic1bz8r", "catId": "ow385tyt0g1", "name": "Angel Face", "price": 380, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "m9v3342c95j", "catId": "ow385tyt0g1", "name": "Cobble Hill", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "mjsdoxpcky7", "catId": "ow385tyt0g1", "name": "The Woman Destroyed", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "8ol0coedci8", "catId": "j4of4qyuuft", "name": "三抹紅", "price": 200, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "98kfmqedoze", "catId": "j4of4qyuuft", "name": "仲夏夢", "price": 200, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "3bt63v7dx1y", "catId": "j4of4qyuuft", "name": "古早韻", "price": 200, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "kprhi94e5nx", "catId": "j4of4qyuuft", "name": "桂花序", "price": 200, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "vbh9621ed7z", "catId": "j4of4qyuuft", "name": "琥珀雲", "price": 200, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "2j9zuurerde", "catId": "6shqj79uyfq", "name": "可樂", "price": 150, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "nihgrhxeynq", "catId": "6shqj79uyfq", "name": "青森蘋果汁", "price": 150, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "o0hbp8qfa4g", "catId": "6shqj79uyfq", "name": "伯爵茶", "price": 150, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "1rrtgyyfihp", "catId": "6shqj79uyfq", "name": "早餐茶", "price": 150, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "joz9wfsfowz", "catId": "6shqj79uyfq", "name": "啤酒", "price": 250, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "qa1q5safwo0", "catId": "6shqj79uyfq", "name": "檸檬烤雞翅", "price": 250, "soldOut": false, "groups": ["n91s6z663nm"]},
+    {"id": "di0mibcix0q", "catId": "ow385tyt0g1", "name": "其他", "price": 400, "soldOut": false, "groups": ["n91s6z663nm"]}
+  ],
+  "areas": [
+    {"id": "5ispjs6frt3", "name": "一樓"}
+  ],
+  "tables": [
+    {"id": "7vqatcgfrt3", "areaId": "5ispjs6frt3", "name": "A1", "x": 67.2, "y": 11.2, "shape": "sq", "w": 9.8, "h": 23.2},
+    {"id": "6uu49btfrt3", "areaId": "5ispjs6frt3", "name": "A2", "x": 52.8, "y": 11.2, "shape": "sq", "w": 9.4, "h": 23.6},
+    {"id": "koj7nfbfrt3", "areaId": "5ispjs6frt3", "name": "A3", "x": 4.5, "y": 37.6, "shape": "sq", "w": 15.1, "h": 21.2},
+    {"id": "ielb56lfrt3", "areaId": "5ispjs6frt3", "name": "B1", "x": 79.9, "y": 59.1, "shape": "round", "w": 8.6, "h": 13.5},
+    {"id": "5ogf7zn9095", "areaId": "5ispjs6frt3", "name": "B2", "x": 69, "y": 59.3, "w": 8.6, "h": 13.5, "shape": "round"},
+    {"id": "wy1p1rp9njz", "areaId": "5ispjs6frt3", "name": "B3", "x": 57.8, "y": 59.3, "w": 8.6, "h": 13.7, "shape": "round"},
+    {"id": "tgapoej9wwq", "areaId": "5ispjs6frt3", "name": "B4", "x": 47.1, "y": 59.6, "w": 8.3, "h": 13.3, "shape": "round"},
+    {"id": "nl9gmq8bkf1", "areaId": "5ispjs6frt3", "name": "B5", "x": 35.4, "y": 59.5, "w": 8.6, "h": 13.7, "shape": "round"},
+    {"id": "ci91j47cjhh", "areaId": "5ispjs6frt3", "name": "B6", "x": 23.5, "y": 64.1, "w": 8.6, "h": 13.7, "shape": "round"},
+    {"id": "xn8l090cwtv", "areaId": "5ispjs6frt3", "name": "B7", "x": 20.6, "y": 83.1, "w": 8.6, "h": 13.7, "shape": "round"},
+    {"id": "jihai8piamu", "areaId": "5ispjs6frt3", "name": "C1", "x": 32.9, "y": 10, "w": 9.2, "h": 14.9, "shape": "sq"},
+    {"id": "4e79da6izxg", "areaId": "5ispjs6frt3", "name": "C2", "x": 18.6, "y": 10, "w": 9.9, "h": 15.1, "shape": "sq"},
+    {"id": "mwf1m0ak0zr", "areaId": "5ispjs6frt3", "name": "C3", "x": 4.5, "y": 10.1, "w": 10.2, "h": 14.9, "shape": "sq"},
+    {"id": "bjb2uz1li30", "areaId": "5ispjs6frt3", "name": "D1", "x": 87.8, "y": 13, "w": 8.6, "h": 13.7, "shape": "sq"},
+    {"id": "dag6c2ylz2r", "areaId": "5ispjs6frt3", "name": "D2", "x": 87.9, "y": 32.9, "w": 8.6, "h": 13.7, "shape": "sq"}
+  ],
+};
 function seed() {
-  const c1 = uid(), c2 = uid(), c3 = uid();
-  const gSpicy = uid(), gAdd = uid(), gIce = uid(), gSugar = uid();
-  const a1 = uid();
-  const tables = [];
-  const pos = [[8, 12], [26, 12], [44, 12], [8, 50], [26, 50], [44, 50]];
-  pos.forEach(([x, y], i) => tables.push({ id: uid(), areaId: a1, name: 'A' + (i + 1), x, y, shape: i === 2 ? 'rect' : 'sq' }));
-  tables.push({ id: uid(), areaId: a1, name: 'B1', x: 72, y: 15, shape: 'round' });
-  tables.push({ id: uid(), areaId: a1, name: 'B2', x: 72, y: 55, shape: 'round' });
   return {
     v: 1,
-    settings: { shopName: '我的小店', cols: 32, printMode: 'direct', printerIp: '', https: true, codepage: 'utf8', openDrawer: true, kitchenBig: true },
-    categories: [{ id: c1, name: '主餐' }, { id: c2, name: '小菜' }, { id: c3, name: '飲料' }],
-    optionGroups: [
-      { id: gSpicy, name: '辣度', required: true, multi: false, options: [{ name: '不辣', price: 0 }, { name: '小辣', price: 0 }, { name: '中辣', price: 0 }, { name: '大辣', price: 0 }] },
-      { id: gAdd, name: '加料', required: false, multi: true, options: [{ name: '加蛋', price: 15 }, { name: '加麵', price: 20 }, { name: '加肉', price: 40 }] },
-      { id: gIce, name: '冰塊', required: true, multi: false, options: [{ name: '正常冰', price: 0 }, { name: '少冰', price: 0 }, { name: '去冰', price: 0 }, { name: '熱', price: 0 }] },
-      { id: gSugar, name: '甜度', required: true, multi: false, options: [{ name: '全糖', price: 0 }, { name: '半糖', price: 0 }, { name: '微糖', price: 0 }, { name: '無糖', price: 0 }] },
-    ],
-    items: [
-      { id: uid(), catId: c1, name: '紅燒牛肉麵', price: 180, soldOut: false, groups: [gSpicy, gAdd] },
-      { id: uid(), catId: c1, name: '番茄牛肉麵', price: 190, soldOut: false, groups: [gAdd] },
-      { id: uid(), catId: c1, name: '炸醬麵', price: 110, soldOut: false, groups: [gSpicy, gAdd] },
-      { id: uid(), catId: c1, name: '排骨飯', price: 130, soldOut: false, groups: [] },
-      { id: uid(), catId: c2, name: '燙青菜', price: 50, soldOut: false, groups: [] },
-      { id: uid(), catId: c2, name: '滷豆干', price: 40, soldOut: false, groups: [] },
-      { id: uid(), catId: c2, name: '皮蛋豆腐', price: 50, soldOut: false, groups: [] },
-      { id: uid(), catId: c3, name: '紅茶', price: 35, soldOut: false, groups: [gIce, gSugar] },
-      { id: uid(), catId: c3, name: '冬瓜檸檬', price: 45, soldOut: false, groups: [gIce, gSugar] },
-    ],
-    areas: [{ id: a1, name: '一樓' }],
-    tables,
+    ...JSON.parse(JSON.stringify(DEFAULTS)),
     open: {},      // tableId -> 進行中的訂單
     closed: [],    // 已結帳訂單（關帳後會有 closingId）
     closings: [],  // 關帳紀錄
@@ -642,7 +687,7 @@ function tableTile(t, edit) {
     sub = (unsent ? '未送單・' : '') + `${mins}分 ${money(orderSubtotal(o))}`;
   }
   if (edit && V.editTable === t.id) cls += ' sel';
-  return `<div class="${cls}" data-act="${edit ? 'pickTable' : 'openTable'}" data-id="${t.id}"
+  return `<div class="${cls}" data-act="${edit ? 'pickTable' : V.clearing ? 'clearTable' : 'openTable'}" data-id="${t.id}"
     style="left:${t.x}%;top:${t.y}%;width:${t.w}%;height:${t.h}%"><div class="nm">${h(t.name)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 }
 // 縮放點的位置：桌子右下角（圓桌在圓周上），貼到畫布邊緣時往內縮
@@ -658,10 +703,12 @@ function areaTabs(act) {
 function renderFloor() {
   const tables = S.tables.filter(t => t.areaId === V.area);
   const busy = Object.values(S.open).filter(o => o.lines.length).length;
+  if (!busy) V.clearing = false;
   $('#main').innerHTML = `
     <div class="tabs" data-lens="area"><span class="lens dark"></span>${areaTabs('area')}<span style="margin-left:auto;align-self:center" class="muted">用餐中 ${busy} 桌</span></div>
-    <div class="legend"><span><i></i>空桌</span><span><i class="b"></i>用餐中</span><span><i class="u"></i>有品項未送單</span></div>
-    <div class="floorwrap"><div class="floorbox"><div class="floor" id="floor">${tables.map(t => tableTile(t, false)).join('') || '<div class="empty">這區還沒有桌子，到「後台 → 桌位圖」新增</div>'}</div></div></div>`;
+    <div class="legend" style="min-height:44px">${V.clearing ? '<b style="color:var(--bad)">請點要清空的桌子（紅框）</b>' : '<span><i></i>空桌</span><span><i class="b"></i>用餐中</span><span><i class="u"></i>有品項未送單</span>'}
+      ${busy ? `<button class="mini" style="margin-left:auto" data-act="clearMode">${V.clearing ? '取消' : '清空桌子'}</button>` : ''}</div>
+    <div class="floorwrap"><div class="floorbox"><div class="floor${V.clearing ? ' clearing' : ''}" id="floor">${tables.map(t => tableTile(t, false)).join('') || '<div class="empty">這區還沒有桌子，到「後台 → 桌位圖」新增</div>'}</div></div></div>`;
 }
 
 /* ---------------- 點餐 ---------------- */
@@ -758,6 +805,20 @@ async function voidLine(id) {
   o.lines = o.lines.filter(x => x.id !== id);
   if (!o.lines.length) delete S.open[o.tableId];
   save(); render();
+}
+// 整桌點錯時用：整張單直接取消，不算進營業額
+async function clearTable(id) {
+  const o = getOrder(id, false), t = tableById(id);
+  if (!o || !o.lines.length) return toast('這桌是空的，請點紅框的桌子', true);
+  const sent = o.lines.filter(l => l.sent);
+  const k = await modal(`清空 ${t.name}`, `<p style="margin-top:0">以下品項會全部取消，桌子變回空桌，<b>不能復原</b>。</p>
+    <table class="t">${o.lines.map(l => `<tr><td>${h(l.name)} x${l.qty}${l.opts.length ? `<br><small class="muted">${h(optText(l))}</small>` : ''}</td><td class="muted">${l.sent ? '已送單' : '未送單'}</td><td class="n">${money(lineTotal(l))}</td></tr>`).join('')}
+    <tr><td><b>合計</b></td><td></td><td class="n"><b>${money(orderSubtotal(o))}</b></td></tr></table>
+    ${sent.length ? '<p class="muted" style="margin-bottom:0">已送單的品項，廚房可能已經在做，建議印退菜單通知。</p>' : ''}`,
+    [{ k: 'no', t: '取消' }, ...(sent.length ? [{ k: 'quiet', t: '清空，不印單', cls: 'bad' }, { k: 'print', t: '清空並印退菜單', cls: 'warn' }] : [{ k: 'quiet', t: '清空', cls: 'warn' }])]);
+  if (k !== 'quiet' && k !== 'print') return;
+  if (k === 'print' && !(await printJob(kitchenJob(o, sent, '退菜'), '退菜單')) && !(await ask('退菜單沒有印出來', '還是要清空這桌嗎？（請記得口頭告知廚房）', '清空', 'warn'))) return;
+  delete S.open[id]; V.clearing = false; save(); render(); toast(`已清空 ${t.name}`);
 }
 async function moveTable() {
   const o = getOrder(V.tableId, false); if (!o) return;
@@ -907,6 +968,14 @@ function dailyJob(day) {
 /* ---------------- 關帳 ---------------- */
 // 關帳範圍＝上次關帳之後的所有已結帳訂單，所以營業到半夜跨日也會算在同一次
 const openRecs = () => S.closed.filter(r => !r.closingId);
+// 一批訂單的關帳金額（關帳和事後調整共用）
+function closingSums(recs) {
+  const s = stats(recs), voids = recs.filter(r => r.void);
+  return {
+    n: s.n, total: s.total, cash: s.cash, card: s.card, disc: s.disc, voidN: voids.length, voidAmt: voids.reduce((a, r) => a + r.total, 0),
+    items: Object.entries(s.items).sort((a, b) => b[1].q - a[1].q).map(([name, v]) => ({ name, q: v.q, amt: v.amt })),
+  };
+}
 const cashDiff = c => c.counted == null ? null : c.counted - c.float - c.cash;
 const diffText = d => d == null ? '未點' : d === 0 ? '相符' : d > 0 ? `多 ${money(d)}` : `少 ${money(-d)}`;
 async function closeDay() {
@@ -931,7 +1000,7 @@ async function closeDay() {
     <div class="fld"><label>實際點到的現金（可不填）</label><input id="ccount" inputmode="numeric" placeholder="錢櫃裡全部的錢"></div></div>
     <table class="t" style="margin-bottom:14px"><tr><td>錢櫃應有現金</td><td class="n"><b id="cexp"></b></td></tr><tr><td>差額</td><td class="n"><b id="cdiff"></b></td></tr></table>
     <div class="fld"><label>備註</label><input id="cnote"></div>
-    <p class="muted" style="margin:0">關帳後會存到「後台 → 關帳紀錄」，這些訂單就不能再作廢。</p>`,
+    <p class="muted" style="margin:0">關帳後會存到「後台 → 關帳紀錄」，之後要修改就到那裡按「調整」。</p>`,
     [{ k: 'no', t: '取消' }, { k: 'ok', t: '確認關帳並列印', cls: 'pri' }], {
     dismiss: false,
     onOpen: m => {
@@ -942,9 +1011,7 @@ async function closeDay() {
   });
   if (k !== 'ok') return;
   const c = {
-    id: uid(), no: (last ? last.no : 0) + 1, at: Date.now(), from, to, n: s.n, total: s.total, cash: s.cash, card: s.card, disc: s.disc,
-    voidN: voids.length, voidAmt: voids.reduce((a, r) => a + r.total, 0),
-    items: Object.entries(s.items).sort((a, b) => b[1].q - a[1].q).map(([name, v]) => ({ name, q: v.q, amt: v.amt })),
+    id: uid(), no: (last ? last.no : 0) + 1, at: Date.now(), from, to, ...closingSums(recs),
     float: +st.float || 0, counted: num(st.counted), note: st.note.trim(),
   };
   S.closings.push(c); recs.forEach(r => { r.closingId = c.id; }); save();
@@ -963,6 +1030,14 @@ function closingJob(c, reprint) {
   job.push(J.txt(lr('實點現金', c.counted == null ? '未點' : money(c.counted))));
   if (c.counted != null) job.push(J.txt(lr('差額', diffText(cashDiff(c))), { b: true }));
   if (c.note) job.push(J.txt('備註：' + c.note));
+  if (c.editedAt) {
+    job.push(J.txt(rule()), J.txt(lr('已調整', fmtTime(c.editedAt))));
+    if (c.orig.total !== c.total) job.push(J.txt(lr('原營業額', money(c.orig.total))));
+    if (c.orig.cash !== c.cash) job.push(J.txt(lr('原現金', money(c.orig.cash))));
+    if (c.orig.card !== c.card) job.push(J.txt(lr('原信用卡', money(c.orig.card))));
+    if (c.orig.float !== c.float) job.push(J.txt(lr('原零用金', money(c.orig.float))));
+    if (c.orig.counted !== c.counted) job.push(J.txt(lr('原實點現金', c.orig.counted == null ? '未點' : money(c.orig.counted))));
+  }
   job.push(J.txt(rule()), J.txt('品項銷量', { b: true }));
   c.items.forEach(v => job.push(J.txt(lr(v.name, `x${v.q}  ${padL(money(v.amt), 8)}`))));
   job.push(J.txt(rule()), J.feed(2), J.cut());
@@ -972,13 +1047,87 @@ function adminClosings() {
   const list = [...S.closings].reverse();
   $('#ap').innerHTML = `<div class="box"><div class="row" style="align-items:center;margin-bottom:8px"><h4 style="margin:0">關帳紀錄</h4><span class="muted" style="flex:0">未關帳 ${stats(openRecs()).n} 筆</span><button class="btn pri" style="flex:0" data-act="closeDay">關帳</button></div>
     ${list.length ? `<table class="t"><tr><th>編號</th><th>關帳時間</th><th class="n">單數</th><th class="n">營業額</th><th class="n">現金</th><th class="n">信用卡</th><th class="n">現金差額</th><th></th></tr>
-    ${list.map(c => `<tr><td>#${c.no}</td><td>${fmtTime(c.at)}</td><td class="n">${c.n}</td><td class="n"><b>${money(c.total)}</b></td><td class="n">${money(c.cash)}</td><td class="n">${money(c.card)}</td>
-      <td class="n" ${cashDiff(c) ? 'style="color:var(--bad);font-weight:800"' : ''}>${diffText(cashDiff(c))}</td><td class="n"><button class="mini" data-act="closingView" data-id="${c.id}">查看</button></td></tr>`).join('')}</table>` : '<div class="muted">還沒有關帳紀錄。每天打烊後按「關帳」，當天的結果就會存在這裡。</div>'}</div>`;
+    ${list.map(c => `<tr><td>#${c.no}</td><td>${fmtTime(c.at)}${c.editedAt ? '<br><small class="muted">已調整</small>' : ''}</td><td class="n">${c.n}</td><td class="n"><b>${money(c.total)}</b></td><td class="n">${money(c.cash)}</td><td class="n">${money(c.card)}</td>
+      <td class="n" ${cashDiff(c) ? 'style="color:var(--bad);font-weight:800"' : ''}>${diffText(cashDiff(c))}</td><td class="n"><button class="mini" data-act="closingView" data-id="${c.id}">查看</button> <button class="mini" data-act="closingEdit" data-id="${c.id}">調整</button></td></tr>`).join('')}</table>` : '<div class="muted">還沒有關帳紀錄。每天打烊後按「關帳」，當天的結果就會存在這裡。</div>'}</div>`;
 }
 async function closingView(id) {
   const c = S.closings.find(x => x.id === id); if (!c) return;
-  const k = await modal(`關帳紀錄 #${c.no}`, toPreview(closingJob(c)), [{ k: 'no', t: '關閉' }, { k: 'print', t: '補印', cls: 'pri' }]);
+  const k = await modal(`關帳紀錄 #${c.no}`, toPreview(closingJob(c)), [{ k: 'no', t: '關閉' }, { k: 'edit', t: '調整' }, { k: 'print', t: '補印', cls: 'pri' }]);
+  if (k === 'edit') return closingEdit(id);
   if (k === 'print') await printJob(closingJob(c, true), '補印關帳單');
+}
+
+// 調整已關帳的結果：先改在草稿上，按「儲存調整」才寫回訂單並重算關帳金額
+async function closingEdit(id) {
+  const c = S.closings.find(x => x.id === id); if (!c) return;
+  const recs = S.closed.filter(r => r.closingId === id).sort((a, b) => a.closedAt - b.closedAt);
+  const draft = recs.map(r => ({ ...r, pay: { ...r.pay }, void: !!r.void }));
+  const st = { float: String(c.float), counted: c.counted == null ? '' : String(c.counted), note: c.note || '' };
+  // 訂單已不在（例如舊資料）時，只能改零用金、實點現金和備註
+  const now = () => ({ ...(recs.length ? closingSums(draft) : { n: c.n, total: c.total, cash: c.cash, card: c.card, disc: c.disc }), float: +st.float || 0, counted: st.counted === '' ? null : +st.counted });
+  const digits = e => e.target.value = e.target.value.replace(/\D/g, '').slice(0, 8);
+  const paint = m => {
+    const v = now();
+    $('#esum', m).innerHTML = [['營業額', money(v.total)], ['單數', v.n], ['現金', money(v.cash)], ['信用卡', money(v.card)], ['錢櫃應有現金', money(v.float + v.cash)], ['差額', diffText(cashDiff(v))]]
+      .map(([a, b]) => `<div><small class="muted">${a}</small><br><b>${b}</b></div>`).join('');
+    draft.forEach((r, i) => {
+      const tr = m.querySelector(`tr[data-r="${i}"]`);
+      tr.style.opacity = r.void ? .5 : 1;
+      $('.epay', tr).textContent = r.pay.method === 'cash' ? '現金' : '信用卡';
+      $('.epay', tr).disabled = $('.edisc', tr).disabled = r.void;
+      $('.etot', tr).innerHTML = r.void ? '<s>' + money(r.total) + '</s>' : money(r.total);
+      $('.evoid', tr).textContent = r.void ? '恢復' : '作廢';
+    });
+  };
+  const k = await modal(`調整關帳 #${c.no}`, `
+    <div class="row"><div class="fld"><label>零用金</label><input id="efloat" inputmode="numeric" value="${h(st.float)}"></div>
+    <div class="fld"><label>實際點到的現金（可不填）</label><input id="ecount" inputmode="numeric" value="${h(st.counted)}"></div></div>
+    <div class="fld"><label>備註</label><input id="enote" value="${h(st.note)}" placeholder="例如：調整原因"></div>
+    <div id="esum" style="display:grid;grid-template-columns:repeat(6,auto);gap:10px;margin-bottom:14px"></div>
+    <div class="grp"><div class="gt">訂單<small>點付款方式可切換現金／信用卡</small></div>
+    ${recs.length ? `<table class="t"><tr><th>單號</th><th>內容</th><th>付款</th><th class="n">折扣</th><th class="n">金額</th><th></th></tr>
+      ${draft.map((r, i) => `<tr data-r="${i}"><td>#${pad2(r.no)}<br><small class="muted">${h(r.tableName)} ${hm(r.closedAt)}</small></td><td><small>${r.lines.map(l => `${h(l.name)} x${l.qty}`).join('、')}</small></td>
+      <td><button class="mini epay" data-e="pay"></button></td><td class="n"><input class="edisc" inputmode="numeric" value="${r.discount || ''}" placeholder="0" style="width:76px;padding:8px;text-align:right;border:1px solid var(--line);border-radius:10px"></td><td class="n etot"></td><td class="n"><button class="mini evoid" data-e="void"></button></td></tr>`).join('')}</table>` : '<div class="muted">找不到這次關帳的訂單，只能修改上面的欄位。</div>'}</div>`,
+    [{ k: 'no', t: '取消' }, { k: 'ok', t: '儲存調整', cls: 'pri' }], {
+    wide: true, dismiss: false,
+    onOpen: m => {
+      paint(m);
+      m.addEventListener('input', e => {
+        const el = e.target;
+        if (el.id === 'enote') { st.note = el.value; return; }
+        digits(e);
+        if (el.id === 'efloat') st.float = el.value;
+        if (el.id === 'ecount') st.counted = el.value;
+        if (el.classList.contains('edisc')) {
+          const r = draft[+el.closest('tr').dataset.r];
+          r.discount = Math.min(r.subtotal, +el.value || 0); if (+el.value > r.subtotal) el.value = r.discount;
+          r.total = r.subtotal - r.discount;
+        }
+        paint(m);
+      });
+      m.addEventListener('click', e => {
+        const b = e.target.closest('[data-e]'); if (!b) return;
+        const r = draft[+b.closest('tr').dataset.r];
+        if (b.dataset.e === 'pay') r.pay.method = r.pay.method === 'cash' ? 'card' : 'cash';
+        else r.void = !r.void;
+        paint(m);
+      });
+    }
+  });
+  if (k !== 'ok') return;
+  const v = now(), note = st.note.trim();
+  let changed = v.float !== c.float || v.counted !== c.counted || note !== (c.note || '');
+  recs.forEach((r, i) => {
+    const d = draft[i], money2 = d.total !== r.total || d.pay.method !== r.pay.method;
+    if (!money2 && d.void === !!r.void) return;
+    changed = true;
+    if (money2) { r.discount = d.discount; r.total = d.total; r.pay = d.pay.method === 'cash' ? { method: 'cash', received: d.total, change: 0 } : { method: 'card' }; }
+    if (d.void !== !!r.void) { r.void = d.void; if (d.void) r.voidAt = Date.now(); else delete r.voidAt; }
+  });
+  if (!changed) return toast('沒有任何修改');
+  if (!c.orig) c.orig = { total: c.total, cash: c.cash, card: c.card, float: c.float, counted: c.counted }; // 保留第一次關帳的數字
+  Object.assign(c, v, { note, editedAt: Date.now() });
+  save(); render(); toast('已儲存調整'); closingView(id);
 }
 
 /* ---------------- 後台 ---------------- */
@@ -1227,9 +1376,11 @@ async function restoreFrom(text, name) {
 
 /* ---------------- 事件 ---------------- */
 const ACT = {
-  go: b => { if (V.screen === b.dataset.v) return; navigate(() => { V.screen = b.dataset.v; render(); }); },
+  go: b => { V.clearing = false; if (V.screen === b.dataset.v) return render(); navigate(() => { V.screen = b.dataset.v; render(); }); },
   area: b => { V.area = b.dataset.id; render(); },
   openTable: b => navigate(() => { V.tableId = b.dataset.id; V.screen = 'order'; render(); }),
+  clearMode: () => { V.clearing = !V.clearing; render(); },
+  clearTable: b => clearTable(b.dataset.id),
   cat: b => { V.cat = b.dataset.id; render(); },
   addItem: b => { const it = itemById(b.dataset.id); if (it.soldOut) return toast(`「${it.name}」已售完`, true); it.groups.length ? pickOptions(it) : addLine(it, [], 1, ''); },
   qty: b => {
@@ -1242,8 +1393,8 @@ const ACT = {
   checkout: () => checkout(),
   moveTable: () => moveTable(),
   reprint: b => { const r = S.closed.find(x => x.id === b.dataset.id); printJob(receiptJob(r, true), '補印收據'); },
-  voidRec: async b => { const r = S.closed.find(x => x.id === b.dataset.id); if (r.closingId) return toast('已關帳的訂單不能作廢', true); if (await ask('作廢訂單', `確定作廢 #${pad2(r.no)}（${money(r.total)}）？作廢後不算進營業額。`, '作廢', 'warn')) { r.void = true; r.voidAt = Date.now(); save(); render(); } },
-  closeDay, closingView: b => closingView(b.dataset.id),
+  voidRec: async b => { const r = S.closed.find(x => x.id === b.dataset.id); if (r.closingId) return toast('已關帳的訂單請到「後台 → 關帳紀錄」調整', true); if (await ask('作廢訂單', `確定作廢 #${pad2(r.no)}（${money(r.total)}）？作廢後不算進營業額。`, '作廢', 'warn')) { r.void = true; r.voidAt = Date.now(); save(); render(); } },
+  closeDay, closingView: b => closingView(b.dataset.id), closingEdit: b => closingEdit(b.dataset.id),
   printDaily: () => printJob(dailyJob(V.reportDay), '日結單'),
   backup: () => backup(),
   restore: () => $('#rfile').click(),
@@ -1310,7 +1461,7 @@ const ACT = {
   testPreview: () => showPreview(testJob(), '測試單預覽'),
   testPrint: async () => { if (printRoute() === 'preview') return toast(previewReason(), true); if (await printJob(testJob(), '測試單')) toast('測試單已送出'); },
   wipeSales: async () => { if (await ask('清除營業紀錄', '會刪除所有已結帳訂單和關帳紀錄（菜單、桌位保留）。建議先匯出備份。', '清除', 'warn')) { S.closed = []; S.closings = []; save(); render(); } },
-  wipeAll: async () => { if (await ask('全部重設', '會刪除所有資料並回到範例菜單。建議先匯出備份。', '重設', 'warn')) { S = migrate(seed()); V.area = S.areas[0].id; save(); render(); } },
+  wipeAll: async () => { if (await ask('全部重設', '會刪除所有資料（包含營業紀錄），並回到預設的菜單和桌位。建議先匯出備份。', '重設', 'warn')) { S = migrate(seed()); V.area = S.areas[0].id; save(); render(); } },
 };
 const catEdit = {};
 document.addEventListener('click', e => {
