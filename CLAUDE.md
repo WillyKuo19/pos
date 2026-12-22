@@ -27,7 +27,7 @@
 - `index.html`：全部程式都在這裡（原生 JS，沒有框架、沒有建置步驟）。
   - 主要區塊：資料與 seed／migrate → 共用 UI（modal、toast）→ 出單（官方 Builder／Trader、預覽）→ 各畫面的 render 函式 → `ACT` 事件表。
 - `star/`：Star 官方 webPRNT SDK 1.10.0 原檔。授權規定不能修改，也要保留版權標示。
-- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v4`）。
+- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v5`）。
 - `manifest.webmanifest`、`icon-*.png`：PWA 用。
 - `README.md`：給店家的安裝與操作說明（GitHub Pages、iPad 加入主畫面、出單機 HTTPS 憑證）。
 

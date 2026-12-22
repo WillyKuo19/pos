@@ -101,10 +101,14 @@ main{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;view
 .tbl.sel{box-shadow:0 0 0 3px var(--brand2),0 12px 28px rgba(31,122,99,.3),inset 0 1px 0 #fff;z-index:5}
 .tbl.edit{cursor:grab}
 .tbl.dragging{transform:scale(1.06);box-shadow:0 22px 40px rgba(20,40,34,.25),inset 0 1px 0 #fff;z-index:9;transition:transform .3s var(--spring)}
-.rh{position:absolute;right:-2px;bottom:-2px;width:34px;height:34px;border-radius:50%;z-index:6;touch-action:none;cursor:nwse-resize;
-  background:linear-gradient(180deg,rgba(52,170,138,.95),rgba(26,112,90,.95));border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.25);
-  display:flex;align-items:center;justify-content:center;color:#fff;font-size:15px;font-weight:900}
-.tbl.round .rh{right:6%;bottom:6%}
+/* 縮放點：看起來小，可以按的範圍往桌子外面延伸，才不會擋到桌子本身 */
+.rh{position:absolute;width:36px;height:36px;margin:-10px 0 0 -10px;z-index:10;touch-action:none;cursor:nwse-resize}
+.rh::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;box-sizing:border-box;border-radius:50%;background:var(--brand);border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)}
+.tbar{border-radius:20px;padding:10px 14px;background:var(--glass-hi);display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;min-height:68px;flex-shrink:0}
+.tbar input[type=text]{width:96px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.8);font-weight:800;outline:none}
+.tbar .chips{flex-wrap:nowrap}.tbar .chip{padding:9px 13px}
+.tbar .range{flex:1 1 130px;margin:0;min-width:120px}
+.tbar .btn{padding:10px 14px}
 .legend{display:flex;gap:16px;align-items:center;padding:0 4px 8px;font-size:13px;color:var(--muted);flex-shrink:0}
 .legend i{display:inline-block;width:14px;height:14px;border-radius:5px;border:1.5px solid #fff;background:var(--glass-hi);vertical-align:-2px;margin-right:5px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .legend .b{background:#b7cdf1}.legend .u{background:#f6cf9f}
@@ -638,9 +642,14 @@ function tableTile(t, edit) {
     sub = (unsent ? '未送單・' : '') + `${mins}分 ${money(orderSubtotal(o))}`;
   }
   if (edit && V.editTable === t.id) cls += ' sel';
-  const handle = edit && V.editTable === t.id ? '<span class="rh" title="拖曳縮放">⤡</span>' : '';
   return `<div class="${cls}" data-act="${edit ? 'pickTable' : 'openTable'}" data-id="${t.id}"
-    style="left:${t.x}%;top:${t.y}%;width:${t.w}%;height:${t.h}%"><div class="nm">${h(t.name)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${handle}</div>`;
+    style="left:${t.x}%;top:${t.y}%;width:${t.w}%;height:${t.h}%"><div class="nm">${h(t.name)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+}
+// 縮放點的位置：桌子右下角（圓桌在圓周上），貼到畫布邊緣時往內縮
+function placeHandle(t) {
+  const k = t.shape === 'round' ? .854 : 1;
+  const el = $('#efloor .rh'); if (!el) return;
+  el.style.left = `min(${t.x + t.w * k}%, calc(100% - 12px))`; el.style.top = `min(${t.y + t.h * k}%, calc(100% - 12px))`;
 }
 function areaTabs(act) {
   if (!S.areas.find(a => a.id === V.area)) V.area = S.areas[0]?.id;
@@ -1061,20 +1070,16 @@ function adminFloor() {
        <div class="range"><span>高度</span><input type="range" min="6" max="80" step="0.5" value="${t.h}" data-size="h"><b id="vh">${t.h}</b></div>`) : '';
   $('#ap').innerHTML = `
     <div class="row" style="flex:0;align-items:center"><div class="tabs" data-lens="earea" style="padding:4px 2px;flex:1"><span class="lens dark"></span>${areaTabs('editArea')}<button data-act="areaAdd">＋ 新增區域</button></div>
-      <button class="btn" style="flex:0" data-act="areaEdit">區域改名／刪除</button></div>
-    <div class="row" style="flex:1;min-height:440px;align-items:stretch">
-      <div class="floorbox" style="flex:1"><div class="floor" id="efloor">${tables.map(x => tableTile(x, true)).join('')}</div></div>
-      <div class="box" style="flex:none;width:250px;overflow:auto">
-        <button class="btn pri" style="width:100%;margin-bottom:10px" data-act="tableAdd">＋ 新增桌子</button>
-        <div class="row" style="margin-bottom:16px"><button class="btn" data-act="scaleAll" data-f="0.9">全部縮小</button><button class="btn" data-act="scaleAll" data-f="1.1">全部放大</button></div>
-        ${t ? `<h4>桌子：${h(t.name)}</h4>
-          <div class="fld"><label>桌名</label><input id="tn" value="${h(t.name)}"></div>
-          <div class="fld"><label>形狀</label><div class="chips">${[['sq', '方桌'], ['rect', '長桌'], ['round', '圓桌']].map(([k, n]) => `<button class="chip ${t.shape === k ? 'on' : ''}" data-act="tableShape" data-v="${k}">${n}</button>`).join('')}</div></div>
-          <div class="fld"><label>尺寸（也可以直接拖曳桌子右下角的圓點）</label></div>${sizeCtl}
-          <button class="btn bad" style="width:100%;margin-top:6px" data-act="tableDel">刪除這張桌子</button>`
-          : '<p class="muted">按住桌子拖曳來擺位置；點一下桌子後，拖曳右下角的圓點就能縮放，也可以用滑桿微調。</p>'}
-      </div></div>`;
-  const tn = $('#tn'); if (tn) tn.addEventListener('change', e => { const v = e.target.value.trim(); if (v) { t.name = v; save(); render(); } });
+      <button class="btn" style="flex:0" data-act="areaEdit">區域改名／刪除</button><button class="btn pri" style="flex:0" data-act="tableAdd">＋ 新增桌子</button></div>
+    <div class="floorbox" style="min-height:300px"><div class="floor" id="efloor">${tables.map(x => tableTile(x, true)).join('')}${t ? '<span class="rh"></span>' : ''}</div></div>
+    <div class="glass tbar">${t ? `<input type="text" id="tn" value="${h(t.name)}" aria-label="桌名">
+      <div class="chips">${[['sq', '方桌'], ['rect', '長桌'], ['round', '圓桌']].map(([k, n]) => `<button class="chip ${t.shape === k ? 'on' : ''}" data-act="tableShape" data-v="${k}">${n}</button>`).join('')}</div>
+      ${sizeCtl}<button class="btn bad" data-act="tableDel">刪除</button><button class="btn" data-act="tableDone">完成</button>`
+      : `<span class="muted" style="flex:1 1 260px">按住桌子拖曳來移動。點一下桌子可以改名、換形狀和縮放，點空白處取消選取。</span><button class="btn" data-act="scaleAll" data-f="0.9">全部縮小</button><button class="btn" data-act="scaleAll" data-f="1.1">全部放大</button>`}</div>`;
+  if (t) placeHandle(t);
+  const tn = $('#tn'); if (tn) tn.addEventListener('input', e => { const v = e.target.value.trim(); if (v) { t.name = v; save(); $(`#efloor [data-id="${t.id}"] .nm`).textContent = v; } });
+  // 點空白處取消選取（畫布內外都可以）
+  $('#ap').addEventListener('pointerdown', e => { if (V.editTable && !e.target.closest('.tbl,.rh,.tbar,button')) { V.editTable = null; render(); } });
   $('#ap').querySelectorAll('[data-size]').forEach(r => {
     r.addEventListener('input', () => {
       const v = +r.value, el = $(`#efloor [data-id="${t.id}"]`);
@@ -1082,7 +1087,7 @@ function adminFloor() {
         t.w = Math.min(v, 100 - t.x); if (t.shape === 'round') t.h = Math.min(+(t.w * FLOOR_RATIO).toFixed(1), 100 - t.y);
         $('#vw').textContent = t.w;
       } else { t.h = Math.min(v, 100 - t.y); $('#vh').textContent = t.h; }
-      el.style.width = t.w + '%'; el.style.height = t.h + '%';
+      el.style.width = t.w + '%'; el.style.height = t.h + '%'; placeHandle(t);
     });
     r.addEventListener('change', save);
   });
@@ -1091,16 +1096,20 @@ function adminFloor() {
 function bindDrag(floor) {
   let op = null;
   floor.addEventListener('pointerdown', e => {
-    const el = e.target.closest('.tbl'); if (!el) return;
+    const rh = e.target.closest('.rh');
+    const el = rh ? $('.tbl.sel', floor) : e.target.closest('.tbl'); if (!el || op) return;
     const r = floor.getBoundingClientRect(), er = el.getBoundingClientRect(), t = tableById(el.dataset.id);
-    op = { el, t, r, er, mode: e.target.closest('.rh') ? 'resize' : 'move', dx: e.clientX - er.left, dy: e.clientY - er.top, moved: false };
-    el.setPointerCapture(e.pointerId);
+    op = { el, t, r, er, mode: rh ? 'resize' : 'move', sx: e.clientX, sy: e.clientY, dx: e.clientX - er.left, dy: e.clientY - er.top, moved: false };
+    (rh || el).setPointerCapture(e.pointerId);
     e.preventDefault();
   });
   floor.addEventListener('pointermove', e => {
     if (!op) return;
     const { r, el, t } = op;
-    if (!op.moved) { op.moved = true; el.classList.add('dragging'); }
+    if (!op.moved) { // 手指稍微晃動不算拖曳，避免點選時移到桌子
+      if (Math.hypot(e.clientX - op.sx, e.clientY - op.sy) < 6) return;
+      op.moved = true; if (op.mode === 'move') el.classList.add('dragging');
+    }
     const pct = (v, total) => Math.round(v / total * 1000) / 10;
     if (op.mode === 'move') {
       const x = Math.min(Math.max(0, e.clientX - r.left - op.dx), r.width - el.offsetWidth);
@@ -1109,12 +1118,13 @@ function bindDrag(floor) {
       el.style.left = t.x + '%'; el.style.top = t.y + '%';
     } else {
       const left = op.er.left - r.left, top = op.er.top - r.top;
-      let w = Math.min(Math.max(r.width * 0.04, e.clientX - op.er.left), r.width - left);
-      let hh = Math.min(Math.max(r.height * 0.06, e.clientY - op.er.top), r.height - top);
+      let w = Math.min(Math.max(r.width * 0.04, op.er.width + e.clientX - op.sx), r.width - left);
+      let hh = Math.min(Math.max(r.height * 0.06, op.er.height + e.clientY - op.sy), r.height - top);
       if (t.shape === 'round') { w = Math.min(w, r.height - top); hh = w; } // 圓桌保持正圓
       t.w = pct(w, r.width); t.h = pct(hh, r.height);
       el.style.width = t.w + '%'; el.style.height = t.h + '%';
     }
+    if (V.editTable === t.id) placeHandle(t);
   });
   const end = () => {
     if (!op) return;
@@ -1265,8 +1275,9 @@ const ACT = {
   pickTable: () => { }, // 由拖曳處理
   tableAdd: async () => {
     const n = await prompt2('新增桌子', '桌名（例如 A7）'); if (!n) return;
-    const t = { id: uid(), areaId: V.area, name: n, x: 4, y: 4, shape: 'sq' }; S.tables.push(t); V.editTable = t.id; save(); render();
+    const t = { id: uid(), areaId: V.area, name: n, x: 4, y: 4, w: DEF_SIZE.sq[0], h: DEF_SIZE.sq[1], shape: 'sq' }; S.tables.push(t); V.editTable = t.id; save(); render();
   },
+  tableDone: () => { V.editTable = null; render(); },
   tableShape: b => {
     const t = tableById(V.editTable); t.shape = b.dataset.v;
     if (t.shape === 'round') t.h = Math.min(+(t.w * FLOOR_RATIO).toFixed(1), 100 - t.y);
