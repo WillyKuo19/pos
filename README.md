@@ -1,20 +1,21 @@
 # 小店 POS v1：安裝與設定說明
 
-單台 iPad 用的內用 POS。透過店內網路（Star WebPRNT）讓 mC-Print3 印廚房單和收據。
+單台 iPad 用的內用 POS。iPad 用 USB 線直接連接 mC-Print3（MCP31L），透過 Star webPRNT Browser 這個 App 印廚房單和收據。
 
 ## 資料夾裡的檔案
 
 | 檔案 | 用途 |
 |---|---|
 | `index.html` | 主程式（全部功能都在這個檔） |
-| `sw.js` | 讓 App 斷外網也能開啟 |
+| `star/` | Star 官方 webPRNT SDK 1.10.0 的函式庫（原檔，請勿修改）和授權條款 |
+| `sw.js` | 讓 App 斷外網也能開啟（只對 Safari 有效，見「目前的限制」） |
 | `manifest.webmanifest`、`icon-*.png` | 讓 iPad 能「加入主畫面」，像 App 一樣全螢幕開啟 |
 
 ---
 
 ## 第一步：放上網路（GitHub Pages，免費）
 
-iPad 要用 HTTPS 網址打開，才能裝成 App、離線使用。
+iPad 要用 HTTPS 網址打開。
 
 1. 到 GitHub 建一個新的 repository，例如 `my-pos`。
 2. 把這個資料夾裡的所有檔案上傳到 repository 的最上層。
@@ -23,42 +24,36 @@ iPad 要用 HTTPS 網址打開，才能裝成 App、離線使用。
 
 > 用 Claude Code 的話，直接說「把這個資料夾推到 GitHub 並開啟 GitHub Pages」就可以。
 
-## 第二步：在 iPad 裝成 App
+## 第二步：用線連接 iPad 和出單機
 
-1. 用 iPad 的 **Safari** 打開上面的網址。
-2. 點分享按鈕 → **加入主畫面**。
-3. **之後一律從主畫面的圖示打開**。
-   - 重要：直接在 Safari 裡用和從主畫面打開，是兩份不同的資料。
-   - 而且 Safari 可能會清掉很久沒開的網站資料。
+1. 出單機接上電源並開機。
+2. 用 USB 線把 iPad 接到出單機的 **USB-A 2.4A（Lightning - USB）** 孔：
+   - Lightning 接頭的 iPad：Lightning 轉 USB-A 線，要 **MFi 認證**，2 公尺以內。
+   - USB-C 接頭的 iPad：USB-C 轉 USB-A 線，支援 USB 2.0 以上、3A 以上，2 公尺以內。
+3. 線材和機型的說明以 Star 官方為準：https://www.star-m.jp/products/s_print/mcprint3/selection_guide/en/
 
-## 第三步：設定 mC-Print3
+> MCP31L 沒有藍牙，直接連接只能用 USB 線。
 
-### 3-1 接網路、查 IP
-1. 用網路線把出單機接到店裡的路由器。
-2. 出單機關機，**按住進紙鍵再開機**，看到開始進紙就放開。
-3. 出單機會印出兩張自我測試單，第二張**倒數第三行**就是 IP（例如 `192.168.1.50`）。
-4. 建議到路由器設定裡，把這個 IP 綁定成固定 IP，不然重開機後可能會變。
+## 第三步：安裝 Star webPRNT Browser
 
-### 3-2 開啟 HTTPS，讓 iPad 信任出單機
-App 放在 HTTPS 網址上，iPad 的安全規則就只允許它用 HTTPS 連出單機。所以要：
+1. 在 iPad 的 App Store 安裝 **Star webPRNT Browser**（免費）：https://apps.apple.com/app/id854408228
+2. 打開它的設定，選擇用 USB 連接的 mC-Print3，並把起始網址設成 POS 的網址。
+3. **之後一律用 Star webPRNT Browser 打開 POS**。
+   - 重要：Safari、主畫面圖示、Star webPRNT Browser 的資料各自分開。
+   - 之前已經在 Safari 或主畫面設定過菜單的話：先在那邊「匯出備份」，再到 Star webPRNT Browser 裡「從備份還原」。
+4. 列印時不要切到別的 App，否則可能印到一半停住。
 
-1. 在出單機的設定網頁（Web Configuration，瀏覽器打開 `https://出單機IP`）開啟 WebPRNT 的 HTTPS 功能，讓出單機產生自己的憑證。
-2. 把出單機的憑證裝進 iPad 並設為信任：
-   - 下載並安裝憑證描述檔：**設定 → 一般 → VPN 與裝置管理**。
-   - 開啟完整信任：**設定 → 一般 → 關於本機 → 憑證信任設定**，把這張憑證打開。
-
-這部分的詳細畫面以 Star 官方手冊為準：
-- mC-Print3 使用 WebPRNT：https://star-m.jp/products/s_print/mcprint3/manual/en/settings/settingsWebPRNT.htm
-- WebPRNT 使用手冊（憑證設定）：https://star-m.jp/products/s_print/sdk/webprnt/manual/en/_sampleProgram.htm
-
-### 3-3 在 App 裡測試
+### 測試列印
 1. 打開 App → **後台 → 設定與備份**。
-2. 填入出單機 IP，勾選「用 HTTPS 連線」。
+2. 「出單方式」選 **直接連接 iPad（Star webPRNT Browser）**，下面要顯示「✓ 目前在 Star webPRNT Browser 裡」。
 3. 按 **測試列印**。
    - 中文印成亂碼：把「文字編碼」換成另一個選項再試。
-   - 顯示「連不到出單機」：通常是 iPad 還沒信任憑證，或是 iPad 和出單機不在同一個網路。
+   - 顯示「連不到出單機」：檢查電源、USB 線，以及 Star webPRNT Browser 設定裡選的出單機。
 
-> **沒填 IP 時是「預覽模式」**：每次出單都會在螢幕上顯示單據長相。沒有出單機也能先熟悉整個流程。
+> **預覽模式**：「出單方式」選預覽，或是不在 Star webPRNT Browser 裡打開時，每次出單只會在螢幕上顯示單據長相，**不會真的印**。沒有出單機也能先熟悉整個流程。
+
+### 備用：改走網路（區網）
+出單機也可以接網路線，在「出單方式」選「網路」並填 IP（出單機關機後按住進紙鍵開機，自我測試單第二張倒數第三行就是 IP）。POS 放在 HTTPS 網址上，所以出單機也要開 HTTPS，並讓 iPad 信任它的憑證，步驟見官方手冊：https://star-m.jp/products/s_print/sdk/webprnt/manual/en/_sampleProgram.htm
 
 ---
 
@@ -75,10 +70,11 @@ App 放在 HTTPS 網址上，iPad 的安全規則就只允許它用 HTTPS 連出
 - **結帳**：可以打折（折金額或打 % off）。選現金或信用卡，現金會自動算找零，完成後印收據。
   - 有接錢櫃的話，現金結帳會自動開錢櫃。
 - **報表**：看每天的營業額、現金和信用卡小計、品項銷量。可以補印收據、作廢訂單、列印日結單。
-- **備份**：報表頁或設定頁按「匯出備份」，存到「檔案」或雲端。**建議每天日結時備份一次**。
+- **備份**：報表頁或設定頁按「匯出備份」，存到「檔案」或雲端；如果跳出文字視窗，就按「複製」貼到「備忘錄」保存。**建議每天日結時備份一次**。
 
 ## 目前的限制（v1）
 
+- 在 Star webPRNT Browser 裡，離線快取可能無法使用。iPad 需要有網路才能打開 POS；打開後斷網仍可點餐和出單，但不要重新整理。
 - 資料只存在一台 iPad，多台 iPad 之間不會同步。
 - 不開統一發票，只印收據。
 - 信用卡只記錄付款方式，不串接刷卡機。

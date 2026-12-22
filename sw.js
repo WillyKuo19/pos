@@ -1,6 +1,6 @@
 // 離線快取：先抓網路最新版，抓不到才用快取（斷外網時仍可開啟 App）
-const CACHE = 'pos-v2';
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
+const CACHE = 'pos-v3';
+const FILES = ['./', './index.html', './manifest.webmanifest', './star/StarWebPrintBuilder.js', './star/StarWebPrintTrader.js', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));

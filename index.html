@@ -239,10 +239,13 @@ main.enter{animation:enter .45s var(--ease) both}
 </head>
 <body>
 <div id="app"></div>
+<!-- Star 官方 webPRNT SDK 1.10.0（原檔，請勿修改） -->
+<script src="star/StarWebPrintBuilder.js"></script>
+<script src="star/StarWebPrintTrader.js"></script>
 <script>
 'use strict';
 /* =========================================================
-   小店 POS v1 —— 單台 iPad、資料存在本機、WebPRNT 區網出單
+   小店 POS v1 —— 單台 iPad、資料存在本機、Star webPRNT Browser 直連出單
    ========================================================= */
 const KEY = 'pos.v1';
 const COLS = 48; // 80mm 紙、標準字型一行 48 個半形字
@@ -267,7 +270,7 @@ function seed() {
   tables.push({ id: uid(), areaId: a1, name: 'B2', x: 72, y: 55, shape: 'round' });
   return {
     v: 1,
-    settings: { shopName: '我的小店', printerIp: '', https: true, codepage: 'utf8', openDrawer: true, kitchenBig: true },
+    settings: { shopName: '我的小店', printMode: 'direct', printerIp: '', https: true, codepage: 'utf8', openDrawer: true, kitchenBig: true },
     categories: [{ id: c1, name: '主餐' }, { id: c2, name: '小菜' }, { id: c3, name: '飲料' }],
     optionGroups: [
       { id: gSpicy, name: '辣度', required: true, multi: false, options: [{ name: '不辣', price: 0 }, { name: '小辣', price: 0 }, { name: '中辣', price: 0 }, { name: '大辣', price: 0 }] },
@@ -303,6 +306,8 @@ const FLOOR_RATIO = 1.6;
 const DEF_SIZE = { sq: [9.6, 15.4], rect: [17, 15.4], round: [10, 16] };
 function migrate(d) {
   (d.tables || []).forEach(t => { if (t.w == null) { const s = DEF_SIZE[t.shape] || DEF_SIZE.sq; t.w = s[0]; t.h = s[1]; } });
+  // v3：新增出單方式。原本有填 IP 的沿用網路連線，其他改成直接連接
+  if (d.settings && !d.settings.printMode) d.settings.printMode = d.settings.printerIp ? 'lan' : 'direct';
   return d;
 }
 let S = migrate(load());
@@ -389,18 +394,18 @@ const J = {
   txt: (s, o = {}) => ({ t: 'text', s, w: o.w || 1, h: o.h || 1, b: !!o.b, inv: !!o.inv }),
   align: v => ({ t: 'align', v }), feed: n => ({ t: 'feed', n }), cut: () => ({ t: 'cut' }), drawer: () => ({ t: 'drawer' }),
 };
-const xesc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-function toXML(job) {
-  const cp = S.settings.codepage ? ` codepage="${xesc(S.settings.codepage)}"` : '';
-  let x = '<root><initialization/>';
+// 用官方 StarWebPrintBuilder 組出列印指令
+function toRequest(job) {
+  const b = new StarWebPrintBuilder(), codepage = S.settings.codepage || undefined;
+  let x = b.createInitializationElement();
   for (const g of job) {
-    if (g.t === 'align') x += `<alignment position="${g.v}"/>`;
-    else if (g.t === 'text') x += `<text${cp} width="${g.w}" height="${g.h}" emphasis="${g.b}" invert="${g.inv}">${xesc(g.s + '\n').replace(/\n/g, '&#10;')}</text>`;
-    else if (g.t === 'feed') x += `<feed line="${g.n}"/>`;
-    else if (g.t === 'cut') x += '<cut type="partial" feed="true"/>';
-    else if (g.t === 'drawer') x += '<peripheral channel="1" on="200" off="200"/>';
+    if (g.t === 'align') x += b.createAlignmentElement({ position: g.v });
+    else if (g.t === 'text') x += b.createTextElement({ codepage, width: g.w, height: g.h, emphasis: g.b, invert: g.inv, data: g.s + '\n' });
+    else if (g.t === 'feed') x += b.createFeedElement({ line: g.n });
+    else if (g.t === 'cut') x += b.createCutPaperElement({ type: 'partial', feed: true });
+    else if (g.t === 'drawer') x += b.createPeripheralElement({ channel: 1, on: 200, off: 200 });
   }
-  return x + '</root>';
+  return x;
 }
 function toPreview(job) {
   let align = 'left', out = '';
@@ -415,26 +420,65 @@ function toPreview(job) {
   }
   return `<div class="preview">${out}</div>`;
 }
-async function sendWebPrnt(req) {
-  const { printerIp, https } = S.settings;
-  const url = `${https ? 'https' : 'http'}://${printerIp}/StarWebPRNT/SendMessage`;
-  const soap = '<?xml version="1.0" encoding="utf-8"?>\n<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>' +
-    '<StarWebPrint xmlns="http://www.star-m.jp" xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Request>' +
-    xesc(req) + '</Request></StarWebPrint></s:Body></s:Envelope>';
-  const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 10000);
-  try {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8' }, body: soap, signal: ac.signal });
-    const txt = await res.text();
-    const ok = /<success>\s*true\s*<\/success>/i.test(txt);
-    printerState(true);
-    if (ok) return { ok: true };
-    const code = (/<code>(.*?)<\/code>/i.exec(txt) || [])[1] || ('HTTP ' + res.status);
-    return { ok: false, msg: `出單機回應錯誤（${code}）：請檢查是否缺紙、上蓋沒蓋好。` };
-  } catch (e) {
-    printerState(false);
-    return { ok: false, msg: e.name === 'AbortError' ? '連線逾時：請確認出單機電源、IP，以及 iPad 和出單機連在同一個網路。'
-      : '連不到出單機：請確認 IP 正確，並且 iPad 已信任出單機的 HTTPS 憑證（見「設定」頁說明）。' };
-  } finally { clearTimeout(tm); }
+// 是否在「Star webPRNT Browser」App 裡（官方文件的 User Agent 判斷方式）
+const IN_STAR = /StarWebPRNTBrowser\/|webPRNTSupportMessageHandler/i.test(navigator.userAgent);
+const DIRECT_URL = 'https://localhost:8001/StarWebPRNT/SendMessage';
+// 這次出單要走哪條路：direct＝App 直連、lan＝網路、preview＝只顯示預覽
+function printRoute() {
+  const { printMode, printerIp } = S.settings;
+  if (printMode === 'lan') return printerIp ? 'lan' : 'preview';
+  return printMode === 'direct' && IN_STAR ? 'direct' : 'preview';
+}
+const previewReason = () => S.settings.printMode === 'direct' ? '不在 Star webPRNT Browser 裡，只顯示預覽'
+  : S.settings.printMode === 'lan' ? '尚未填出單機 IP，只顯示預覽' : '預覽模式';
+function printerLabel() {
+  const r = printRoute();
+  return r === 'direct' ? '出單機 直接連接' : r === 'lan' ? '出單機 ' + S.settings.printerIp : '預覽模式';
+}
+function failReason(trader, r) {
+  const code = String(r.traderCode || '').trim(), st = String(r.traderStatus || '').trim();
+  if (code === '4000') return 'iPad 的藍牙沒有開。';
+  if (code === '4001') return 'Star webPRNT Browser 沒有藍牙權限，請到 iPad「設定」裡允許。';
+  if (code === '2001') return '出單機忙碌中（可能有其他裝置正在使用），請稍後重試。';
+  if (/^[0-9a-f]{14,}$/i.test(st)) {
+    if (trader.isCoverOpen(r)) return '出單機上蓋沒有蓋好。';
+    if (trader.isPaperEnd(r)) return '出單機沒有紙了，請換紙。';
+    if (trader.isAutoCutterError(r)) return '切刀卡住了，請關機後檢查出紙口。';
+    if (trader.isHighTemperatureStop(r)) return '出單機過熱，請等它降溫。';
+    if (trader.isNonRecoverableError(r)) return '出單機發生錯誤，請關機再開機。';
+  }
+  return `出單機沒有完成列印（代碼 ${code || '無'}）：請檢查電源、連接線、紙張和上蓋。`;
+}
+// 用官方 StarWebPrintTrader 送出
+function sendWebPrnt(request, route) {
+  const { printerIp, https } = S.settings, direct = route === 'direct';
+  const url = direct ? DIRECT_URL : `${https ? 'https' : 'http'}://${printerIp}/StarWebPRNT/SendMessage`;
+  const ms = direct ? 30000 : 10000;
+  return new Promise(resolve => {
+    let tm, done = false;
+    const finish = (ok, reachable, msg) => { if (done) return; done = true; clearTimeout(tm); printerState(reachable); resolve({ ok, msg }); };
+    const late = () => {
+      _handlerCallback[url] = null; // 官方函式庫沒收到回應時會一直佔著，不清掉就不能再送
+      finish(false, false, '等太久沒有回應。單據可能已經印出來了，請先看一下出單機再決定要不要重試。');
+    };
+    const trader = new StarWebPrintTrader({ url, timeout: ms });
+    trader.onReceive = r => r.traderSuccess.trim() === 'true' ? finish(true, true) : finish(false, false, failReason(trader, r));
+    trader.onError = r => finish(false, false, direct
+      ? `連不到出單機（${r.status}）：請確認出單機有開機、USB 線有插好，並在 Star webPRNT Browser 的設定裡選好出單機。`
+      : `連不到出單機（${r.status}）：請確認 IP 正確、在同一個網路，並且 iPad 已信任出單機的 HTTPS 憑證。`);
+    trader.onTimeout = late;
+    tm = setTimeout(late, ms + 1000);
+    trader.sendMessage({ request });
+  });
+}
+// 列印時蓋住整個畫面，避免連按（Star 官方建議，連按可能讓 App 當掉）
+function busy(on) {
+  let d = $('#busy');
+  if (!on) { if (d) d.remove(); return; }
+  if (d) return;
+  d = document.createElement('div'); d.id = 'busy'; d.className = 'mask';
+  d.innerHTML = '<div class="dlg" style="width:auto;padding:26px 40px;font-size:20px;font-weight:700">列印中…</div>';
+  document.body.appendChild(d);
 }
 let printerOK = null;
 function printerState(v) { printerOK = v; const d = $('#pdot'); if (d) d.className = 'dot ' + (v ? 'ok' : 'no'); }
@@ -443,9 +487,14 @@ function showPreview(job, title) {
 }
 // 回傳 true = 已印出（或預覽模式）
 async function printJob(job, label) {
-  if (!S.settings.printerIp) { await showPreview(job, label + '（尚未設定出單機，先顯示預覽）'); return true; }
+  const route = printRoute();
+  if (route === 'preview') { await showPreview(job, `${label}（${previewReason()}）`); return true; }
   for (; ;) {
-    const r = await sendWebPrnt(toXML(job));
+    let r;
+    busy(true);
+    try { r = await sendWebPrnt(toRequest(job), route); }
+    catch (e) { r = { ok: false, msg: '列印程式發生錯誤：' + e.message }; }
+    finally { busy(false); }
     if (r.ok) return true;
     const k = await modal('出單失敗', `<p style="margin-top:0"><b>${h(label)}</b> 沒有印出來。</p><p class="muted">${h(r.msg)}</p>`,
       [{ k: 'view', t: '看單據內容' }, { k: 'skip', t: '略過' }, { k: 'retry', t: '重試', cls: 'pri' }], { dismiss: false });
@@ -511,7 +560,7 @@ function render() {
       <span class="shop">${h(S.settings.shopName)}</span>
       <nav data-lens="nav"><span class="lens"></span>${nav.map(([k, t]) => `<button class="${scr === k ? 'on' : ''}" data-act="go" data-v="${k}">${t}</button>`).join('')}</nav>
       <div class="right">
-        <span><span id="pdot" class="dot ${printerOK === null ? '' : printerOK ? 'ok' : 'no'}"></span>${S.settings.printerIp ? '出單機 ' + h(S.settings.printerIp) : '預覽模式（未設定出單機）'}</span>
+        <span><span id="pdot" class="dot ${printerOK === null ? '' : printerOK ? 'ok' : 'no'}"></span>${h(printerLabel())}</span>
         <span id="clock">${hm(Date.now())}</span>
       </div>
     </header>
@@ -985,29 +1034,34 @@ function adminSettings() {
     <div class="box">
       <h4>店家與出單機</h4>
       <div class="fld"><label>店名（印在收據上）</label><input data-set="shopName" value="${h(st.shopName)}"></div>
-      <div class="fld"><label>出單機 IP</label><input data-set="printerIp" value="${h(st.printerIp)}" placeholder="例如 192.168.1.50（留空＝預覽模式）" inputmode="decimal">
+      <div class="fld"><label>出單方式</label><select data-set="printMode">
+        ${[['direct', '直接連接 iPad（Star webPRNT Browser）'], ['lan', '網路（填出單機 IP）'], ['preview', '預覽模式（不印，只顯示單據）']].map(([k, t]) => `<option value="${k}" ${st.printMode === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        ${st.printMode !== 'direct' ? '' : IN_STAR ? '<div class="hint">✓ 目前在 Star webPRNT Browser 裡，可以直接出單。</div>'
+      : `<div class="hint">目前不在 Star webPRNT Browser 裡，所以只會顯示預覽。請先在 iPad 安裝這個 App，再<a href="webprnt://starmicronics.com/open?url=${encodeURIComponent(location.href.split('#')[0])}">點這裡用它開啟</a>。</div>`}</div>
+      ${st.printMode !== 'lan' ? '' : `<div class="fld"><label>出單機 IP</label><input data-set="printerIp" value="${h(st.printerIp)}" placeholder="例如 192.168.1.50（留空＝預覽）" inputmode="decimal">
         <div class="hint">出單機關機 → 按住進紙鍵開機，會印出自我測試單，第二張倒數第三行就是 IP。建議在路由器把這個 IP 設成固定。</div></div>
-      <label class="check"><input type="checkbox" data-set="https" ${st.https ? 'checked' : ''}> 用 HTTPS 連線（App 放在 HTTPS 網址上時一定要勾）</label>
+      <label class="check"><input type="checkbox" data-set="https" ${st.https ? 'checked' : ''}> 用 HTTPS 連線（App 放在 HTTPS 網址上時一定要勾）</label>`}
       <div class="fld"><label>文字編碼</label><select data-set="codepage">
         <option value="utf8" ${st.codepage === 'utf8' ? 'selected' : ''}>UTF-8（建議）</option>
+        <option value="big5" ${st.codepage === 'big5' ? 'selected' : ''}>Big5（繁體中文）</option>
         <option value="" ${!st.codepage ? 'selected' : ''}>不指定（用出單機預設）</option></select>
-        <div class="hint">測試列印時中文變亂碼，就換另一個選項再試。</div></div>
+        <div class="hint">測試列印時中文變亂碼，就換其他選項再試。</div></div>
       <label class="check"><input type="checkbox" data-set="kitchenBig" ${st.kitchenBig ? 'checked' : ''}> 廚房單桌號用特大字</label>
       <label class="check"><input type="checkbox" data-set="openDrawer" ${st.openDrawer ? 'checked' : ''}> 現金結帳時自動開錢櫃（有接錢櫃才需要）</label>
       <div class="row"><button class="btn" data-act="testPreview">看測試單預覽</button><button class="btn pri" data-act="testPrint">測試列印</button></div>
     </div>
     <div class="box">
       <h4>資料備份</h4>
-      <p class="muted" style="margin-top:0">所有資料只存在這台 iPad 裡。請從主畫面的 App 圖示打開來用，並定期匯出備份（建議每天日結時）。</p>
+      <p class="muted" style="margin-top:0">所有資料只存在這台 iPad 裡。每個瀏覽器的資料是分開的，請固定用同一個 App 打開（直接連接出單機時就是 Star webPRNT Browser），並定期匯出備份（建議每天日結時）。</p>
       <p>上次備份：<b>${S.lastBackup ? fmtTime(S.lastBackup) : '從未備份'}</b></p>
-      <div class="row"><button class="btn pri" data-act="backup">匯出備份</button><button class="btn" data-act="restore">從備份還原</button></div>
+      <div class="row"><button class="btn pri" data-act="backup">匯出備份</button><button class="btn" data-act="restore">從備份還原</button><button class="btn" data-act="restoreText">貼上備份文字</button></div>
       <input type="file" id="rfile" accept=".json,application/json" style="display:none">
       <h4 style="margin-top:22px">危險操作</h4>
       <div class="row"><button class="btn bad" data-act="wipeSales">清除所有營業紀錄</button><button class="btn bad" data-act="wipeAll">全部重設</button></div>
     </div></div>`;
   $('#ap').querySelectorAll('[data-set]').forEach(el => el.addEventListener('change', () => {
     const k = el.dataset.set; st[k] = el.type === 'checkbox' ? el.checked : el.value.trim();
-    if (k === 'printerIp') printerOK = null;
+    if (k === 'printerIp' || k === 'printMode') printerOK = null;
     save(); render();
   }));
   $('#rfile').addEventListener('change', restore);
@@ -1018,21 +1072,38 @@ function testJob() {
 }
 async function backup() {
   const name = `pos-backup-${dayKey(Date.now())}.json`;
+  const prev = S.lastBackup;
   S.lastBackup = Date.now();
-  const blob = new Blob([JSON.stringify(S)], { type: 'application/json' });
+  const text = JSON.stringify(S);
+  const blob = new Blob([text], { type: 'application/json' });
   const file = new File([blob], name, { type: 'application/json' });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); }
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+    else if (IN_STAR) { // App 內的瀏覽器不一定能下載檔案，改用複製文字
+      const k = await modal('匯出備份', `<p style="margin-top:0">按「複製」後，貼到「備忘錄」或傳給自己保存。還原時用「貼上備份文字」。</p><div class="fld"><textarea id="btxt" rows="6" readonly>${h(text)}</textarea></div>`,
+        [{ k: 'no', t: '取消' }, { k: 'ok', t: '複製', cls: 'pri' }],
+        { onBtn: (k, m) => { if (k === 'ok') { const t = $('#btxt', m); t.focus(); t.setSelectionRange(0, t.value.length); if (!document.execCommand('copy')) { toast('複製失敗，請長按文字全選後複製', true); return false; } } } });
+      if (k !== 'ok') { S.lastBackup = prev; return; }
+      save(); render(); toast('已複製，請馬上貼到「備忘錄」保存'); return;
+    } else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
     save(); render(); toast('備份檔已匯出，請存到「檔案」或傳到雲端');
-  } catch (e) { S.lastBackup = 0; if (e.name !== 'AbortError') toast('匯出失敗：' + e.message, true); }
+  } catch (e) { S.lastBackup = prev; if (e.name !== 'AbortError') toast('匯出失敗：' + e.message, true); }
 }
 async function restore(e) {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  await restoreFrom(await f.text(), f.name);
+}
+async function restoreText() {
+  let v = '';
+  const k = await modal('貼上備份文字', '<div class="fld"><label>把之前複製的備份文字整段貼上</label><textarea id="rtxt" rows="6"></textarea></div>',
+    [{ k: 'no', t: '取消' }, { k: 'ok', t: '下一步', cls: 'pri' }], { onBtn: (k, m) => { v = $('#rtxt', m).value.trim(); } });
+  if (k === 'ok' && v) await restoreFrom(v, '貼上的備份');
+}
+async function restoreFrom(text, name) {
   try {
-    const d = JSON.parse(await f.text());
+    const d = JSON.parse(text);
     if (!d || !Array.isArray(d.items) || !Array.isArray(d.tables)) throw new Error('不是這個 POS 的備份檔');
-    if (!(await ask('從備份還原', `會用「${h(f.name)}」覆蓋目前所有資料（包含進行中的桌）。確定嗎？`, '覆蓋還原', 'warn'))) return;
+    if (!(await ask('從備份還原', `會用「${h(name)}」覆蓋目前所有資料（包含進行中的桌）。確定嗎？`, '覆蓋還原', 'warn'))) return;
     S = migrate(d); save(); V.area = S.areas[0]?.id; render(); toast('已還原');
   } catch (err) { toast('還原失敗：' + err.message, true); }
 }
@@ -1116,8 +1187,9 @@ const ACT = {
     const t = tableById(V.editTable); if (S.open[t.id]) return toast('這桌還在用餐中，不能刪除', true);
     if (await ask('刪除桌子', `確定刪除「${h(t.name)}」？`, '刪除', 'warn')) { S.tables = S.tables.filter(x => x !== t); V.editTable = null; save(); render(); }
   },
+  restoreText,
   testPreview: () => showPreview(testJob(), '測試單預覽'),
-  testPrint: async () => { if (!S.settings.printerIp) return toast('請先填出單機 IP', true); if (await printJob(testJob(), '測試單')) toast('測試單已送出'); },
+  testPrint: async () => { if (printRoute() === 'preview') return toast(previewReason(), true); if (await printJob(testJob(), '測試單')) toast('測試單已送出'); },
   wipeSales: async () => { if (await ask('清除營業紀錄', '會刪除所有已結帳訂單（菜單、桌位保留）。建議先匯出備份。', '清除', 'warn')) { S.closed = []; save(); render(); } },
   wipeAll: async () => { if (await ask('全部重設', '會刪除所有資料並回到範例菜單。建議先匯出備份。', '重設', 'warn')) { S = migrate(seed()); V.area = S.areas[0].id; save(); render(); } },
 };

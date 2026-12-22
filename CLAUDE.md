@@ -4,8 +4,11 @@
 
 ## 已定案的需求
 - 使用情境：內用、先吃後付，有桌位。
-- 設備：1 台 iPad（從 Safari 加入主畫面，當成 PWA 使用）、1 台 Star mC-Print3 出單機（iCHEF 支援的型號為 MCP30／MCP31L／MCP31CI）。
-- 出單方式：Star WebPRNT，透過店內網路直連。iPad 直接 POST 到 `http(s)://<印表機IP>/StarWebPRNT/SendMessage`，不經過伺服器。
+- 設備：1 台 iPad（用 Star webPRNT Browser App 打開）、1 台 Star mC-Print3 出單機，型號 **MCP31L**（有 USB 和 LAN，沒有藍牙）。
+- 出單方式（`settings.printMode`）：
+  - `direct`（預設）：iPad 用 USB 線直連，在 Star webPRNT Browser 裡送到 `https://localhost:8001/StarWebPRNT/SendMessage`，由官方函式庫轉給 App 內建通道。不在這個 App 裡時自動變成預覽。
+  - `lan`：備用，直接送到 `http(s)://<印表機IP>/StarWebPRNT/SendMessage`。沒填 IP 時變成預覽。
+  - `preview`：只顯示單據，不印。
 - 資料：只存在 iPad 的 localStorage（key `pos.v1`），沒有後端；靠匯出／匯入 JSON 備份。
 - 出單時機：送單時印廚房單（加點只印新加的品項，標【加點】；退菜印【退菜】單），結帳時印收據。
   - 廚房單：最上方用反白特大字印桌號。
@@ -21,8 +24,9 @@
 
 ## 檔案
 - `index.html`：全部程式都在這裡（原生 JS，沒有框架、沒有建置步驟）。
-  - 主要區塊：資料與 seed／migrate → 共用 UI（modal、toast）→ 出單（WebPRNT XML、預覽）→ 各畫面的 render 函式 → `ACT` 事件表。
-- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v2`）。
+  - 主要區塊：資料與 seed／migrate → 共用 UI（modal、toast）→ 出單（官方 Builder／Trader、預覽）→ 各畫面的 render 函式 → `ACT` 事件表。
+- `star/`：Star 官方 webPRNT SDK 1.10.0 原檔。授權規定不能修改，也要保留版權標示。
+- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v3`）。
 - `manifest.webmanifest`、`icon-*.png`：PWA 用。
 - `README.md`：給店家的安裝與操作說明（GitHub Pages、iPad 加入主畫面、出單機 HTTPS 憑證）。
 
@@ -30,16 +34,16 @@
 - 狀態放在全域 `S`（會存檔）和 `V`（畫面狀態）。改資料後呼叫 `save()` 再 `render()`。
 - 換頁要包在 `navigate(() => {...})` 裡，才會有過場動畫。
 - 資料結構改版時，在 `migrate()` 補上舊資料的轉換，不能讓使用者的舊資料壞掉。
-- 出單內容用 `J.txt/J.align/J.feed/J.cut/J.drawer` 組成 job，再交給 `printJob(job, label)`。沒設定印表機 IP 時會顯示預覽。
+- 出單內容用 `J.txt/J.align/J.feed/J.cut/J.drawer` 組成 job，再交給 `printJob(job, label)`。走哪條路由 `printRoute()` 決定。
+- 不要用 `alert/confirm/prompt`，用 `modal`／`ask`。列印時 `busy()` 會蓋住畫面防連按（Star 官方建議）。
 - 一行 48 個半形字（80mm 紙），中日韓全形字算 2 格（`cw()`）。
 
 ## 尚未驗證／待辦
-- [ ] **WebPRNT 格式還沒在實機上測過**。目前的指令是照 Star 的規格自己寫的，沒有用官方的 StarWebPrintTrader.js。要驗證的項目：
+- [ ] **還沒在實機（iPad＋MCP31L）上測過**，只用模擬的出單機測過。要驗證的項目：
   - `codepage="utf8"` 印中文是否正常；
   - `width`／`height` 放大和 `invert` 反白是否正確；
-  - `<peripheral>` 能不能開錢櫃；
-  - 回應裡的 `<success>` 能不能正確解析。
-  - 不行的話，考慮改用官方 SDK 的 JS。
-- [ ] iPad 信任出單機 HTTPS 憑證的實際操作流程，確認後補進 README。
+  - 切紙和開錢櫃是否正常；
+  - 缺紙、開蓋、拔線時，錯誤訊息是否正確；
+  - Star webPRNT Browser 裡能不能匯出備份檔（不行會改成複製文字），關掉 App 後資料是否還在，斷網時能不能開啟。
 - [ ] 在較舊的 iPad 上檢查毛玻璃的效能；太卡的話，把 `.item` 的 backdrop-filter 拿掉。
-- [ ] 部署：GitHub Pages。
+- [x] 部署：GitHub Pages（https://willykuo19.github.io/pos/ ）。
