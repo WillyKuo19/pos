@@ -211,7 +211,7 @@ tr.void td{color:#aaa;text-decoration:line-through}
 .switch.on:active::after{left:17px}
 .optrow{display:grid;grid-template-columns:1fr 110px 44px;gap:8px;margin-bottom:8px}
 .optrow input{padding:10px 12px;border-radius:12px;border:1px solid var(--glass-edge);background:var(--glass);box-shadow:var(--glass-shadow)}
-.preview{background:#fff;border:1px dashed #bbb;padding:14px 10px;font-family:"SF Mono",Menlo,Consolas,"PingFang TC",monospace;font-size:12px;line-height:1.35;white-space:pre;overflow-x:auto;margin:0 auto;width:max-content;min-width:300px;border-radius:6px}
+.preview{background:#fff;border:1px dashed #bbb;padding:14px 10px;font-family:"SF Mono",Menlo,Consolas,"PingFang TC",monospace;font-size:12px;line-height:1.35;white-space:pre;overflow-x:auto;margin:0 auto;width:max-content;min-width:240px;border-radius:6px}
 .preview .w2{font-size:22px;font-weight:800}
 .preview .h2{font-size:12px;transform:scaleY(1.6);transform-origin:left top;display:inline-block;margin-bottom:6px}
 .preview .b{font-weight:800}
@@ -248,7 +248,7 @@ main.enter{animation:enter .45s var(--ease) both}
    小店 POS v1 —— 單台 iPad、資料存在本機、Star webPRNT Browser 直連出單
    ========================================================= */
 const KEY = 'pos.v1';
-const COLS = 48; // 80mm 紙、標準字型一行 48 個半形字
+const paperCols = () => +S.settings.cols || 32; // 一行幾個半形字：58mm 紙 32，80mm 紙 44 或 48
 const $ = (s, el = document) => el.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -270,7 +270,7 @@ function seed() {
   tables.push({ id: uid(), areaId: a1, name: 'B2', x: 72, y: 55, shape: 'round' });
   return {
     v: 1,
-    settings: { shopName: '我的小店', printMode: 'direct', printerIp: '', https: true, codepage: 'utf8', openDrawer: true, kitchenBig: true },
+    settings: { shopName: '我的小店', cols: 32, printMode: 'direct', printerIp: '', https: true, codepage: 'utf8', openDrawer: true, kitchenBig: true },
     categories: [{ id: c1, name: '主餐' }, { id: c2, name: '小菜' }, { id: c3, name: '飲料' }],
     optionGroups: [
       { id: gSpicy, name: '辣度', required: true, multi: false, options: [{ name: '不辣', price: 0 }, { name: '小辣', price: 0 }, { name: '中辣', price: 0 }, { name: '大辣', price: 0 }] },
@@ -292,7 +292,8 @@ function seed() {
     areas: [{ id: a1, name: '一樓' }],
     tables,
     open: {},      // tableId -> 進行中的訂單
-    closed: [],    // 已結帳訂單
+    closed: [],    // 已結帳訂單（關帳後會有 closingId）
+    closings: [],  // 關帳紀錄
     seq: { day: '', n: 0 },
     lastBackup: 0,
   };
@@ -306,6 +307,9 @@ const FLOOR_RATIO = 1.6;
 const DEF_SIZE = { sq: [9.6, 15.4], rect: [17, 15.4], round: [10, 16] };
 function migrate(d) {
   (d.tables || []).forEach(t => { if (t.w == null) { const s = DEF_SIZE[t.shape] || DEF_SIZE.sq; t.w = s[0]; t.h = s[1]; } });
+  // v4：新增紙張寬度和關帳紀錄
+  if (d.settings && !d.settings.cols) d.settings.cols = 32;
+  if (!d.closings) d.closings = [];
   // v3：新增出單方式。原本有填 IP 的沿用網路連線，其他改成直接連接
   if (d.settings && !d.settings.printMode) d.settings.printMode = d.settings.printerIp ? 'lan' : 'direct';
   return d;
@@ -383,24 +387,39 @@ function wrap(s, w) {
 }
 const padR = (s, w) => s + ' '.repeat(Math.max(0, w - cw(s)));
 const padL = (s, w) => ' '.repeat(Math.max(0, w - cw(s))) + s;
-function lr(l, r, cols = COLS) { // 左右對齊；左邊太長就換行
-  const rw = cw(r), lw = cols - rw - 1, ls = wrap(l, lw);
+function lr(l, r, cols = paperCols()) { // 左右對齊；左邊太長就換行
+  const rw = cw(r), lw = Math.max(2, cols - rw - 1), ls = wrap(l, lw);
   return ls.map((s, i) => i === ls.length - 1 ? padR(s, lw) + ' ' + r : s).join('\n');
 }
-const rule = (ch = '-') => ch.repeat(COLS);
+const rule = (ch = '-') => ch.repeat(paperCols());
 
 // 出單工作：[{t:'text',s,w,h,b,inv}, {t:'align',v}, {t:'feed',n}, {t:'cut'}, {t:'drawer'}]
 const J = {
   txt: (s, o = {}) => ({ t: 'text', s, w: o.w || 1, h: o.h || 1, b: !!o.b, inv: !!o.inv }),
   align: v => ({ t: 'align', v }), feed: n => ({ t: 'feed', n }), cut: () => ({ t: 'cut' }), drawer: () => ({ t: 'drawer' }),
 };
+// 依紙張寬度排版：太寬的大字自動縮小、太長的自動換行，置中用空白補。
+// 不用出單機的置中和換行，因為它是照自己設定的列印寬度算，紙比較窄時會印到紙外面。
+function layout(job) {
+  const C = paperCols(), out = []; let align = 'left';
+  for (const g of job) {
+    if (g.t === 'align') { align = g.v; continue; }
+    if (g.t !== 'text') { out.push(g); continue; }
+    for (const line of g.s.split('\n')) {
+      let w = g.w; while (w > 1 && cw(line) * w > C) w--;
+      const hh = g.w > 1 ? Math.min(g.h, w) : g.h;
+      for (const part of wrap(line, Math.floor(C / w)))
+        out.push({ ...g, s: part, w, h: hh, center: align === 'center', pad: align === 'center' ? Math.floor((C - cw(part) * w) / 2) : 0 });
+    }
+  }
+  return out;
+}
 // 用官方 StarWebPrintBuilder 組出列印指令
 function toRequest(job) {
   const b = new StarWebPrintBuilder(), codepage = S.settings.codepage || undefined;
-  let x = b.createInitializationElement();
-  for (const g of job) {
-    if (g.t === 'align') x += b.createAlignmentElement({ position: g.v });
-    else if (g.t === 'text') x += b.createTextElement({ codepage, width: g.w, height: g.h, emphasis: g.b, invert: g.inv, data: g.s + '\n' });
+  let x = b.createInitializationElement() + b.createAlignmentElement({ position: 'left' });
+  for (const g of layout(job)) {
+    if (g.t === 'text') x += (g.pad ? b.createTextElement({ codepage, width: 1, height: g.h, emphasis: false, invert: false, data: ' '.repeat(g.pad) }) : '') + b.createTextElement({ codepage, width: g.w, height: g.h, emphasis: g.b, invert: g.inv, data: g.s + '\n' });
     else if (g.t === 'feed') x += b.createFeedElement({ line: g.n });
     else if (g.t === 'cut') x += b.createCutPaperElement({ type: 'partial', feed: true });
     else if (g.t === 'drawer') x += b.createPeripheralElement({ channel: 1, on: 200, off: 200 });
@@ -408,12 +427,11 @@ function toRequest(job) {
   return x;
 }
 function toPreview(job) {
-  let align = 'left', out = '';
-  for (const g of job) {
-    if (g.t === 'align') align = g.v;
-    else if (g.t === 'text') {
+  let out = '';
+  for (const g of layout(job)) {
+    if (g.t === 'text') {
       const cls = [g.w > 1 ? 'w2' : '', g.h > 1 && g.w === 1 ? 'h2' : '', g.b ? 'b' : '', g.inv ? 'inv' : ''].join(' ');
-      out += `<span class="${align === 'center' ? 'c ' : ''}${cls}">${h(g.s)}</span>\n`;
+      out += `<span class="${g.center ? 'c ' : ''}${cls}">${h(g.s)}</span>\n`;
     } else if (g.t === 'feed') out += '\n'.repeat(Math.min(g.n, 2));
     else if (g.t === 'cut') out += '<span class="cut">✂ 切紙</span>';
     else if (g.t === 'drawer') out += '<span class="c muted">［開錢櫃］</span>\n';
@@ -516,7 +534,7 @@ function kitchenJob(order, lines, kind) {
   job.push(J.txt(lr(`單號 #${pad2(order.no)}`, fmtTime(Date.now()))));
   job.push(J.txt(rule('=')));
   for (const l of lines) {
-    job.push(J.txt(lr(l.name, 'x' + l.qty, COLS), { h: 2, b: true }));
+    job.push(J.txt(lr(l.name, 'x' + l.qty), { h: 2, b: true }));
     if (l.opts.length) job.push(J.txt('  ' + optText(l)));
     if (l.note) job.push(J.txt('  ※ ' + l.note, { b: true }));
   }
@@ -539,7 +557,7 @@ function receiptJob(rec, reprint) {
   job.push(J.txt(rule()));
   job.push(J.txt(lr('小計', money(rec.subtotal))));
   if (rec.discount) job.push(J.txt(lr('折扣', '-' + money(rec.discount))));
-  job.push(J.txt(lr('合計', money(rec.total), COLS / 2), { w: 2, h: 2, b: true }));
+  job.push(J.txt(lr('合計', money(rec.total), paperCols() / 2), { w: 2, h: 2, b: true }));
   job.push(J.txt(rule()));
   if (rec.pay.method === 'cash') {
     job.push(J.txt(lr('付款方式', '現金')));
@@ -838,15 +856,16 @@ function stats(recs) {
 }
 function renderReports() {
   const recs = dayRecords(V.reportDay).sort((a, b) => b.closedAt - a.closedAt);
-  const s = stats(recs);
+  const s = stats(recs), un = stats(openRecs());
   const items = Object.entries(s.items).sort((a, b) => b[1].q - a[1].q);
   const lb = S.lastBackup ? fmtTime(S.lastBackup) : '從未備份';
   $('#main').innerHTML = `<div class="page scroll">
     <div class="row" style="flex:0;align-items:center">
       <input type="date" id="rday" value="${V.reportDay}" style="flex:0 0 auto;padding:10px;border:1px solid var(--line);border-radius:10px">
-      <span class="muted" style="flex:1">上次備份：${lb}</span>
+      <span class="muted" style="flex:1">未關帳：${un.n} 筆 ${money(un.total)}<br>上次備份：${lb}</span>
       <button class="btn" style="flex:0" data-act="backup">匯出備份</button>
-      <button class="btn pri" style="flex:0" data-act="printDaily">列印日結單</button>
+      <button class="btn" style="flex:0" data-act="printDaily">列印日結單</button>
+      <button class="btn pri" style="flex:0" data-act="closeDay">關帳</button>
     </div>
     <div class="cards">
       <div class="card"><div class="k">營業額</div><div class="v">${money(s.total)}</div></div>
@@ -861,7 +880,7 @@ function renderReports() {
         ${items.map(([n, v]) => `<tr><td>${h(n)}</td><td class="n">${v.q}</td><td class="n">${money(v.amt)}</td></tr>`).join('')}</table>` : '<div class="muted">這天沒有銷售</div>'}</div>
       <div class="box"><h4>訂單</h4>${recs.length ? `<table class="t"><tr><th>單號</th><th>桌</th><th>時間</th><th>付款</th><th class="n">金額</th><th></th></tr>
         ${recs.map(r => `<tr class="${r.void ? 'void' : ''}"><td>#${pad2(r.no)}</td><td>${h(r.tableName)}</td><td>${hm(r.closedAt)}</td><td>${r.pay.method === 'cash' ? '現金' : '信用卡'}</td><td class="n">${money(r.total)}</td>
-        <td class="n">${r.void ? '<span class="muted" style="text-decoration:none">已作廢</span>' : `<button class="mini" data-act="reprint" data-id="${r.id}">補印</button> <button class="mini" data-act="voidRec" data-id="${r.id}">作廢</button>`}</td></tr>`).join('')}</table>` : '<div class="muted">這天沒有訂單</div>'}</div>
+        <td class="n">${r.void ? '<span class="muted" style="text-decoration:none">已作廢</span>' : `<button class="mini" data-act="reprint" data-id="${r.id}">補印</button> ${r.closingId ? '<span class="muted">已關帳</span>' : `<button class="mini" data-act="voidRec" data-id="${r.id}">作廢</button>`}`}</td></tr>`).join('')}</table>` : '<div class="muted">這天沒有訂單</div>'}</div>
     </div></div>`;
   $('#rday').addEventListener('change', e => { V.reportDay = e.target.value || dayKey(Date.now()); render(); });
 }
@@ -876,12 +895,89 @@ function dailyJob(day) {
   return job;
 }
 
+/* ---------------- 關帳 ---------------- */
+// 關帳範圍＝上次關帳之後的所有已結帳訂單，所以營業到半夜跨日也會算在同一次
+const openRecs = () => S.closed.filter(r => !r.closingId);
+const cashDiff = c => c.counted == null ? null : c.counted - c.float - c.cash;
+const diffText = d => d == null ? '未點' : d === 0 ? '相符' : d > 0 ? `多 ${money(d)}` : `少 ${money(-d)}`;
+async function closeDay() {
+  const recs = openRecs();
+  if (!recs.length) return toast('沒有需要關帳的訂單', true);
+  const s = stats(recs), voids = recs.filter(r => r.void);
+  const times = recs.map(r => r.closedAt), from = Math.min(...times), to = Math.max(...times);
+  const busyTables = Object.values(S.open).filter(o => o.lines.length).length;
+  const last = S.closings[S.closings.length - 1];
+  const num = v => v === '' ? null : +v;
+  const st = { float: last ? String(last.float) : '', counted: '', note: '' };
+  const paint = m => {
+    const f = +st.float || 0;
+    $('#cexp', m).textContent = money(f + s.cash);
+    $('#cdiff', m).textContent = diffText(cashDiff({ counted: num(st.counted), float: f, cash: s.cash }));
+  };
+  const row = (a, b) => `<tr><td>${a}</td><td class="n"><b>${b}</b></td></tr>`;
+  const k = await modal('關帳', `
+    ${busyTables ? `<p style="margin-top:0;color:var(--warn)"><b>還有 ${busyTables} 桌沒結帳，會算到下一次關帳。</b></p>` : ''}
+    <table class="t" style="margin-bottom:14px">${row('期間', `${fmtTime(from)}<br>～ ${fmtTime(to)}`)}${row('營業額', money(s.total))}${row('單數', s.n)}${row('現金', money(s.cash))}${row('信用卡', money(s.card))}${row('折扣總額', money(s.disc))}${voids.length ? row('作廢', voids.length + ' 筆') : ''}</table>
+    <div class="row"><div class="fld"><label>零用金（開店時放的錢）</label><input id="cfloat" inputmode="numeric" value="${h(st.float)}" placeholder="0"></div>
+    <div class="fld"><label>實際點到的現金（可不填）</label><input id="ccount" inputmode="numeric" placeholder="錢櫃裡全部的錢"></div></div>
+    <table class="t" style="margin-bottom:14px"><tr><td>錢櫃應有現金</td><td class="n"><b id="cexp"></b></td></tr><tr><td>差額</td><td class="n"><b id="cdiff"></b></td></tr></table>
+    <div class="fld"><label>備註</label><input id="cnote"></div>
+    <p class="muted" style="margin:0">關帳後會存到「後台 → 關帳紀錄」，這些訂單就不能再作廢。</p>`,
+    [{ k: 'no', t: '取消' }, { k: 'ok', t: '確認關帳並列印', cls: 'pri' }], {
+    dismiss: false,
+    onOpen: m => {
+      paint(m);
+      [['#cfloat', 'float'], ['#ccount', 'counted']].forEach(([q, key]) => $(q, m).addEventListener('input', e => { e.target.value = st[key] = e.target.value.replace(/\D/g, '').slice(0, 8); paint(m); }));
+      $('#cnote', m).addEventListener('input', e => { st.note = e.target.value; });
+    }
+  });
+  if (k !== 'ok') return;
+  const c = {
+    id: uid(), no: (last ? last.no : 0) + 1, at: Date.now(), from, to, n: s.n, total: s.total, cash: s.cash, card: s.card, disc: s.disc,
+    voidN: voids.length, voidAmt: voids.reduce((a, r) => a + r.total, 0),
+    items: Object.entries(s.items).sort((a, b) => b[1].q - a[1].q).map(([name, v]) => ({ name, q: v.q, amt: v.amt })),
+    float: +st.float || 0, counted: num(st.counted), note: st.note.trim(),
+  };
+  S.closings.push(c); recs.forEach(r => { r.closingId = c.id; }); save();
+  navigate(() => { V.screen = 'admin'; V.admin = 'closings'; render(); });
+  await printJob(closingJob(c), '關帳單');
+  if (await ask('關帳完成', '已存到「關帳紀錄」。資料只存在這台 iPad，建議現在匯出一份備份。', '匯出備份')) backup();
+}
+function closingJob(c, reprint) {
+  const job = [J.align('center'), J.txt(S.settings.shopName || '關帳單', { w: 2, h: 2, b: true }), J.txt(`關帳單 #${c.no}`)];
+  if (reprint) job.push(J.txt('（補印）'));
+  job.push(J.feed(1), J.align('left'), J.txt(lr('關帳', fmtTime(c.at))), J.txt(lr('起', fmtTime(c.from))), J.txt(lr('迄', fmtTime(c.to))), J.txt(rule()));
+  job.push(J.txt(lr('營業額', money(c.total), paperCols() / 2), { w: 2, h: 2, b: true }));
+  job.push(J.txt(lr('單數', String(c.n))), J.txt(lr('現金', money(c.cash))), J.txt(lr('信用卡', money(c.card))), J.txt(lr('折扣總額', money(c.disc))));
+  if (c.voidN) job.push(J.txt(lr(`作廢 ${c.voidN} 筆`, money(c.voidAmt))));
+  job.push(J.txt(rule()), J.txt(lr('零用金', money(c.float))), J.txt(lr('應有現金', money(c.float + c.cash))));
+  job.push(J.txt(lr('實點現金', c.counted == null ? '未點' : money(c.counted))));
+  if (c.counted != null) job.push(J.txt(lr('差額', diffText(cashDiff(c))), { b: true }));
+  if (c.note) job.push(J.txt('備註：' + c.note));
+  job.push(J.txt(rule()), J.txt('品項銷量', { b: true }));
+  c.items.forEach(v => job.push(J.txt(lr(v.name, `x${v.q}  ${padL(money(v.amt), 8)}`))));
+  job.push(J.txt(rule()), J.feed(2), J.cut());
+  return job;
+}
+function adminClosings() {
+  const list = [...S.closings].reverse();
+  $('#ap').innerHTML = `<div class="box"><div class="row" style="align-items:center;margin-bottom:8px"><h4 style="margin:0">關帳紀錄</h4><span class="muted" style="flex:0">未關帳 ${stats(openRecs()).n} 筆</span><button class="btn pri" style="flex:0" data-act="closeDay">關帳</button></div>
+    ${list.length ? `<table class="t"><tr><th>編號</th><th>關帳時間</th><th class="n">單數</th><th class="n">營業額</th><th class="n">現金</th><th class="n">信用卡</th><th class="n">現金差額</th><th></th></tr>
+    ${list.map(c => `<tr><td>#${c.no}</td><td>${fmtTime(c.at)}</td><td class="n">${c.n}</td><td class="n"><b>${money(c.total)}</b></td><td class="n">${money(c.cash)}</td><td class="n">${money(c.card)}</td>
+      <td class="n" ${cashDiff(c) ? 'style="color:var(--bad);font-weight:800"' : ''}>${diffText(cashDiff(c))}</td><td class="n"><button class="mini" data-act="closingView" data-id="${c.id}">查看</button></td></tr>`).join('')}</table>` : '<div class="muted">還沒有關帳紀錄。每天打烊後按「關帳」，當天的結果就會存在這裡。</div>'}</div>`;
+}
+async function closingView(id) {
+  const c = S.closings.find(x => x.id === id); if (!c) return;
+  const k = await modal(`關帳紀錄 #${c.no}`, toPreview(closingJob(c)), [{ k: 'no', t: '關閉' }, { k: 'print', t: '補印', cls: 'pri' }]);
+  if (k === 'print') await printJob(closingJob(c, true), '補印關帳單');
+}
+
 /* ---------------- 後台 ---------------- */
 function renderAdmin() {
-  const tabs = [['menu', '菜單'], ['groups', '口味／加料'], ['floor', '桌位圖'], ['settings', '設定與備份']];
+  const tabs = [['menu', '菜單'], ['groups', '口味／加料'], ['floor', '桌位圖'], ['closings', '關帳紀錄'], ['settings', '設定與備份']];
   $('#main').innerHTML = `<div class="admin"><div class="side" data-lens="side"><span class="lens"></span>${tabs.map(([k, t]) => `<button class="${V.admin === k ? 'on' : ''}" data-act="adminTab" data-v="${k}">${t}</button>`).join('')}</div>
     <div class="page scroll" id="ap"></div></div>`;
-  ({ menu: adminMenu, groups: adminGroups, floor: adminFloor, settings: adminSettings })[V.admin]();
+  ({ menu: adminMenu, groups: adminGroups, floor: adminFloor, closings: adminClosings, settings: adminSettings })[V.admin]();
 }
 function adminMenu() {
   if (!V.adminCat || !S.categories.find(c => c.id === V.adminCat)) V.adminCat = S.categories[0]?.id;
@@ -1041,6 +1137,9 @@ function adminSettings() {
       ${st.printMode !== 'lan' ? '' : `<div class="fld"><label>出單機 IP</label><input data-set="printerIp" value="${h(st.printerIp)}" placeholder="例如 192.168.1.50（留空＝預覽）" inputmode="decimal">
         <div class="hint">出單機關機 → 按住進紙鍵開機，會印出自我測試單，第二張倒數第三行就是 IP。建議在路由器把這個 IP 設成固定。</div></div>
       <label class="check"><input type="checkbox" data-set="https" ${st.https ? 'checked' : ''}> 用 HTTPS 連線（App 放在 HTTPS 網址上時一定要勾）</label>`}
+      <div class="fld"><label>紙張寬度</label><select data-set="cols">
+        ${[[32, '58mm 紙（一行 32 字）'], [44, '80mm 紙（一行 44 字）'], [48, '80mm 紙（一行 48 字）']].map(([k, t]) => `<option value="${k}" ${paperCols() === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <div class="hint">按「測試列印」，左右兩邊的直線都要完整印出來。右邊被切掉或多換一行，就選字數少一點的。</div></div>
       <div class="fld"><label>文字編碼</label><select data-set="codepage">
         <option value="utf8" ${st.codepage === 'utf8' ? 'selected' : ''}>UTF-8（建議）</option>
         <option value="big5" ${st.codepage === 'big5' ? 'selected' : ''}>Big5（繁體中文）</option>
@@ -1067,8 +1166,8 @@ function adminSettings() {
   $('#rfile').addEventListener('change', restore);
 }
 function testJob() {
-  return [J.align('center'), J.txt(S.settings.shopName, { w: 2, h: 2, b: true }), J.txt('出單機測試'), J.feed(1), J.align('left'),
-  J.txt(' 桌號 A1 ', { w: 3, h: 3, b: true, inv: true }), J.txt(lr('繁體中文測試：牛肉麵', 'x2')), J.txt(lr('English 123', '$1,234')), J.txt(rule()), J.txt(fmtTime(Date.now())), J.feed(2), J.cut()];
+  return [J.align('center'), J.txt(S.settings.shopName, { w: 2, h: 2, b: true }), J.txt('出單機測試'), J.feed(1),
+  J.txt(' 桌號 A1 ', { w: 3, h: 3, b: true, inv: true }), J.align('left'), J.txt('|' + '-'.repeat(paperCols() - 2) + '|'), J.txt(lr('繁體中文測試：牛肉麵', 'x2')), J.txt(lr('English 123', '$1,234')), J.txt(lr('紅燒牛肉麵（大碗加麵加肉加蛋）', 'x10'), { h: 2, b: true }), J.txt(rule()), J.txt(fmtTime(Date.now())), J.feed(2), J.cut()];
 }
 async function backup() {
   const name = `pos-backup-${dayKey(Date.now())}.json`;
@@ -1125,7 +1224,8 @@ const ACT = {
   checkout: () => checkout(),
   moveTable: () => moveTable(),
   reprint: b => { const r = S.closed.find(x => x.id === b.dataset.id); printJob(receiptJob(r, true), '補印收據'); },
-  voidRec: async b => { const r = S.closed.find(x => x.id === b.dataset.id); if (await ask('作廢訂單', `確定作廢 #${pad2(r.no)}（${money(r.total)}）？作廢後不算進營業額。`, '作廢', 'warn')) { r.void = true; r.voidAt = Date.now(); save(); render(); } },
+  voidRec: async b => { const r = S.closed.find(x => x.id === b.dataset.id); if (r.closingId) return toast('已關帳的訂單不能作廢', true); if (await ask('作廢訂單', `確定作廢 #${pad2(r.no)}（${money(r.total)}）？作廢後不算進營業額。`, '作廢', 'warn')) { r.void = true; r.voidAt = Date.now(); save(); render(); } },
+  closeDay, closingView: b => closingView(b.dataset.id),
   printDaily: () => printJob(dailyJob(V.reportDay), '日結單'),
   backup: () => backup(),
   restore: () => $('#rfile').click(),
@@ -1190,7 +1290,7 @@ const ACT = {
   restoreText,
   testPreview: () => showPreview(testJob(), '測試單預覽'),
   testPrint: async () => { if (printRoute() === 'preview') return toast(previewReason(), true); if (await printJob(testJob(), '測試單')) toast('測試單已送出'); },
-  wipeSales: async () => { if (await ask('清除營業紀錄', '會刪除所有已結帳訂單（菜單、桌位保留）。建議先匯出備份。', '清除', 'warn')) { S.closed = []; save(); render(); } },
+  wipeSales: async () => { if (await ask('清除營業紀錄', '會刪除所有已結帳訂單和關帳紀錄（菜單、桌位保留）。建議先匯出備份。', '清除', 'warn')) { S.closed = []; S.closings = []; save(); render(); } },
   wipeAll: async () => { if (await ask('全部重設', '會刪除所有資料並回到範例菜單。建議先匯出備份。', '重設', 'warn')) { S = migrate(seed()); V.area = S.areas[0].id; save(); render(); } },
 };
 const catEdit = {};

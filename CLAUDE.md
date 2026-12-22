@@ -4,7 +4,7 @@
 
 ## 已定案的需求
 - 使用情境：內用、先吃後付，有桌位。
-- 設備：1 台 iPad（用 Star webPRNT Browser App 打開）、1 台 Star mC-Print3 出單機，型號 **MCP31L**（有 USB 和 LAN，沒有藍牙）。
+- 設備：1 台 iPad（用 Star webPRNT Browser App 打開）、1 台 Star mC-Print3 出單機，型號 **MCP31L**（有 USB 和 LAN，沒有藍牙），目前裝 **58mm 紙**。
 - 出單方式（`settings.printMode`）：
   - `direct`（預設）：iPad 用 USB 線直連，在 Star webPRNT Browser 裡送到 `https://localhost:8001/StarWebPRNT/SendMessage`，由官方函式庫轉給 App 內建通道。不在這個 App 裡時自動變成預覽。
   - `lan`：備用，直接送到 `http(s)://<印表機IP>/StarWebPRNT/SendMessage`。沒填 IP 時變成預覽。
@@ -20,13 +20,14 @@
   - 可以拖曳移動，也可以縮放（拖右下角的圓點或用滑桿），圓桌保持正圓。
   - 位置和大小以畫布百分比儲存，畫布固定 16:10。
 - 報表：日營業額、現金和信用卡分開、折扣、品項銷量；可補印、作廢訂單、印日結單。
+- 關帳：把上次關帳之後的已結帳訂單結成一筆，存在 `S.closings`（金額快照），訂單標上 `closingId` 後不能作廢。現金差額＝實點－零用金－現金營收。後台「關帳紀錄」可查看、補印。
 - UI 風格：液態玻璃（backdrop-filter 毛玻璃加高光）、帶彈性的滑動指示（`.lens` 加 `data-lens`）、View Transitions 換頁過場，有 CSS 動畫備援。
 
 ## 檔案
 - `index.html`：全部程式都在這裡（原生 JS，沒有框架、沒有建置步驟）。
   - 主要區塊：資料與 seed／migrate → 共用 UI（modal、toast）→ 出單（官方 Builder／Trader、預覽）→ 各畫面的 render 函式 → `ACT` 事件表。
 - `star/`：Star 官方 webPRNT SDK 1.10.0 原檔。授權規定不能修改，也要保留版權標示。
-- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v3`）。
+- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v4`）。
 - `manifest.webmanifest`、`icon-*.png`：PWA 用。
 - `README.md`：給店家的安裝與操作說明（GitHub Pages、iPad 加入主畫面、出單機 HTTPS 憑證）。
 
@@ -36,12 +37,13 @@
 - 資料結構改版時，在 `migrate()` 補上舊資料的轉換，不能讓使用者的舊資料壞掉。
 - 出單內容用 `J.txt/J.align/J.feed/J.cut/J.drawer` 組成 job，再交給 `printJob(job, label)`。走哪條路由 `printRoute()` 決定。
 - 不要用 `alert/confirm/prompt`，用 `modal`／`ask`。列印時 `busy()` 會蓋住畫面防連按（Star 官方建議）。
-- 一行 48 個半形字（80mm 紙），中日韓全形字算 2 格（`cw()`）。
+- 一行字數看 `settings.cols`（`paperCols()`）：58mm 紙 32（預設），80mm 紙 44 或 48。中日韓全形字算 2 格（`cw()`）。
+- 置中、換行、大字縮小都由 `layout()` 處理，不要用出單機的置中：它照自己的列印寬度算（實測一行 44 字），紙較窄時會印到紙外。
 
 ## 尚未驗證／待辦
-- [ ] **還沒在實機（iPad＋MCP31L）上測過**，只用模擬的出單機測過。要驗證的項目：
-  - `codepage="utf8"` 印中文是否正常；
-  - `width`／`height` 放大和 `invert` 反白是否正確；
+- [x] 實機（iPad＋MCP31L，USB 直連）可以出單，UTF-8 中文、放大、反白正常（2026-12-22）。
+- [ ] 還要在實機驗證：
+  - 58mm（32 字）排版左右是否完整；
   - 切紙和開錢櫃是否正常；
   - 缺紙、開蓋、拔線時，錯誤訊息是否正確；
   - Star webPRNT Browser 裡能不能匯出備份檔（不行會改成複製文字），關掉 App 後資料是否還在，斷網時能不能開啟。
