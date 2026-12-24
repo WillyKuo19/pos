@@ -14,6 +14,7 @@
   - 廚房單：最上方用反白特大字印桌號。
   - 收據：只印店名。
 - 付款：現金（含找零計算、可開錢櫃）、信用卡（只記錄付款方式，不串接刷卡機）。
+- 分帳：`splitBill()` 選品項和數量 → `payOrder(o, part)` 收款，剩下的留在 `S.open`，可分次結。每一份是獨立的 `S.closed` 紀錄（各算一單、可單獨補印／作廢），帶 `split`（序號，`recNo()` 顯示成 #03-1）和 `orderId`（原訂單 id）；訂單用 `splitN` 記已分幾份。整桌的固定金額折扣留到最後一份，% 折扣每份都會帶入。
 - 不開統一發票。
 - 預設內容：`DEFAULTS`（店裡實際的菜單、口味、桌位、設定），只給新裝置和「全部重設」用。Repo 是公開的，不可放營業紀錄或出單機 IP。
 - 菜單：分類、品項、口味／加料群組（必選或可不選、單選或複選、可設定加價）、備註、售完開關。
@@ -28,7 +29,7 @@
 - `index.html`：全部程式都在這裡（原生 JS，沒有框架、沒有建置步驟）。
   - 主要區塊：資料與 seed／migrate → 共用 UI（modal、toast）→ 出單（官方 Builder／Trader、預覽）→ 各畫面的 render 函式 → `ACT` 事件表。
 - `star/`：Star 官方 webPRNT SDK 1.10.0 原檔。授權規定不能修改，也要保留版權標示。
-- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v7`）。
+- `sw.js`：network-first 離線快取。**每次發布新版要把 `CACHE` 版號加 1**（目前是 `pos-v8`）。
 - `manifest.webmanifest`、`icon-*.png`：PWA 用。
 - `README.md`：給店家的安裝與操作說明（GitHub Pages、iPad 加入主畫面、出單機 HTTPS 憑證）。
 

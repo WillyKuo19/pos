@@ -187,6 +187,16 @@ input[type=range]{flex:1;accent-color:var(--brand2);height:28px}
 .keypad button{padding:16px 0;font-size:22px;font-weight:800;border-radius:16px}
 .disp{font-size:30px;font-weight:900;text-align:right;padding:8px 14px;border-radius:16px;margin-bottom:10px;min-height:58px;border:2px solid rgba(42,155,126,.6)}
 
+/* 分帳：選品項 */
+.sp{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:14px;margin-bottom:6px;background:rgba(255,255,255,.45);border:1px solid var(--line);cursor:pointer}
+.sp.on{background:var(--brand-soft);border-color:rgba(42,155,126,.5)}
+.sp .ck{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);background:#fff;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:15px;color:transparent}
+.sp.on .ck{background:var(--brand);border-color:var(--brand);color:#fff}
+.sp .info{flex:1;min-width:0;font-weight:800}
+.sp .info small{display:block;font-weight:400}
+.sp .qty span{min-width:46px}
+.sp .lp{font-weight:800;min-width:70px;text-align:right}
+
 /* ---------- 報表、後台 ---------- */
 .page{flex:1;padding:2px;display:flex;flex-direction:column;gap:14px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
@@ -377,6 +387,9 @@ const groupById = id => S.optionGroups.find(g => g.id === id);
 const tableById = id => S.tables.find(t => t.id === id);
 const lineTotal = l => (l.price + l.opts.reduce((a, o) => a + o.price, 0)) * l.qty;
 const orderSubtotal = o => o.lines.reduce((a, l) => a + lineTotal(l), 0);
+// 分帳的單據在單號後面加序號，例如 #03-1、#03-2
+const recNo = r => '#' + pad2(r.no) + (r.split ? '-' + r.split : '');
+const paidOf = o => o.splitN ? S.closed.filter(r => r.orderId === o.id && !r.void).reduce((a, r) => a + r.total, 0) : 0; // 這桌已經分帳收了多少
 function discountOf(o, sub) {
   if (!o.disc || !o.disc.v) return 0;
   const d = o.disc.type === 'pct' ? Math.round(sub * o.disc.v / 100) : o.disc.v;
@@ -596,7 +609,7 @@ function receiptJob(rec, reprint) {
   const job = [J.align('center'), J.txt(S.settings.shopName || '收據', { w: 2, h: 2, b: true })];
   if (reprint) job.push(J.txt('（補印）'));
   job.push(J.feed(1), J.align('left'));
-  job.push(J.txt(lr(`桌號 ${t ? t.name : rec.tableName || ''}`, `單號 #${pad2(rec.no)}`)));
+  job.push(J.txt(lr(`桌號 ${t ? t.name : rec.tableName || ''}`, `單號 ${recNo(rec)}`)));
   job.push(J.txt(lr('時間', fmtTime(rec.closedAt))));
   job.push(J.txt(rule()));
   for (const l of rec.lines) {
@@ -743,9 +756,11 @@ function renderOrder() {
           <div class="lp">${money(lineTotal(l))}</div>
         </div>`).join('') : '<div class="empty">點左邊的品項開始點餐</div>'}</div>
       <div class="foot">
-        <div class="sum"><span>小計</span><span>${money(sub)}</span></div>
+        ${o && o.splitN ? `<div class="sum muted" style="font-size:15px"><span>已分帳收款</span><span>${money(paidOf(o))}</span></div>` : ''}
+        <div class="sum"><span>${o && o.splitN ? '剩餘小計' : '小計'}</span><span>${money(sub)}</span></div>
         <div class="row">
           <button class="btn big warn" data-act="send" ${unsent ? '' : 'disabled'}>送單${unsent ? `（${unsent}）` : ''}</button>
+          <button class="btn big" style="flex:0 0 auto;padding:17px 16px" data-act="split" ${lines.reduce((a, l) => a + l.qty, 0) > 1 ? '' : 'disabled'}>分帳</button>
           <button class="btn big pri" data-act="checkout" ${lines.length ? '' : 'disabled'}>結帳</button>
         </div>
       </div>
@@ -811,7 +826,7 @@ async function clearTable(id) {
   const o = getOrder(id, false), t = tableById(id);
   if (!o || !o.lines.length) return toast('這桌是空的，請點紅框的桌子', true);
   const sent = o.lines.filter(l => l.sent);
-  const k = await modal(`清空 ${t.name}`, `<p style="margin-top:0">以下品項會全部取消，桌子變回空桌，<b>不能復原</b>。</p>
+  const k = await modal(`清空 ${t.name}`, `<p style="margin-top:0">以下品項會全部取消，桌子變回空桌，<b>不能復原</b>。${o.splitN ? `已分帳收款的 ${money(paidOf(o))} 不受影響。` : ''}</p>
     <table class="t">${o.lines.map(l => `<tr><td>${h(l.name)} x${l.qty}${l.opts.length ? `<br><small class="muted">${h(optText(l))}</small>` : ''}</td><td class="muted">${l.sent ? '已送單' : '未送單'}</td><td class="n">${money(lineTotal(l))}</td></tr>`).join('')}
     <tr><td><b>合計</b></td><td></td><td class="n"><b>${money(orderSubtotal(o))}</b></td></tr></table>
     ${sent.length ? '<p class="muted" style="margin-bottom:0">已送單的品項，廚房可能已經在做，建議印退菜單通知。</p>' : ''}`,
@@ -832,17 +847,78 @@ async function moveTable() {
 }
 
 /* ---------------- 結帳 ---------------- */
-async function checkout() {
-  const o = getOrder(V.tableId, false); if (!o || !o.lines.length) return;
+// 結帳前先處理沒送單的品項；回傳 false 代表取消
+async function confirmUnsent(o) {
   if (o.lines.some(l => !l.sent)) {
     const k = await modal('還有品項沒送單', '<p style="margin:0">要先送單給廚房，還是直接結帳？</p>',
       [{ k: 'no', t: '取消' }, { k: 'skip', t: '直接結帳' }, { k: 'send', t: '先送單', cls: 'warn' }]);
-    if (!k || k === 'no') return;
-    if (k === 'send') { await sendOrder(); if (o.lines.some(l => !l.sent)) return; }
+    if (!k || k === 'no') return false;
+    if (k === 'send') { await sendOrder(); if (o.lines.some(l => !l.sent)) return false; }
   }
-  const st = { method: 'cash', recv: '', discType: o.disc?.type || 'amt', discV: o.disc?.v ? String(o.disc.v) : '' };
+  return true;
+}
+// 分帳：選這次要付的品項和數量，結完後剩下的留在桌上，接著選下一位
+async function splitBill() {
+  const o = getOrder(V.tableId, false); if (!o || !o.lines.length) return;
+  if (!(await confirmUnsent(o))) return;
+  while (S.open[o.tableId] === o && o.lines.length) {
+    const pick = await pickSplit(o); if (!pick) return;
+    if (pick.every(p => p.qty === o.lines.find(l => l.id === p.id).qty) && pick.length === o.lines.length) { if (await payOrder(o)) return; }
+    else await payOrder(o, pick);
+  }
+}
+async function pickSplit(o) {
+  const sel = {}; o.lines.forEach(l => { sel[l.id] = 0; });
+  const picked = () => o.lines.filter(l => sel[l.id]).map(l => ({ ...l, qty: sel[l.id] }));
+  const paint = m => {
+    o.lines.forEach(l => {
+      const el = m.querySelector(`.sp[data-l="${l.id}"]`), q = sel[l.id];
+      el.classList.toggle('on', q > 0);
+      if (l.qty > 1) $('.qty span', el).textContent = `${q} / ${l.qty}`;
+      $('.lp', el).textContent = money(lineTotal({ ...l, qty: q || l.qty }));
+    });
+    const now = orderSubtotal({ lines: picked() });
+    $('#spnow', m).textContent = money(now); $('#sprest', m).textContent = money(orderSubtotal(o) - now);
+    m.querySelector('[data-k="ok"]').disabled = !picked().length;
+  };
+  const k = await modal(`分帳　${tableById(o.tableId).name}　${recNo({ no: o.no, split: (o.splitN || 0) + 1 })}`, `
+    <div class="row" style="align-items:center;margin-bottom:10px"><span class="muted">點選這次要一起付的品項</span><button class="mini" style="flex:0 0 auto" data-all="1">全選</button><button class="mini" style="flex:0 0 auto" data-all="0">清除</button></div>
+    <div class="scroll" style="max-height:46vh">${o.lines.map(l => `<div class="sp" data-l="${l.id}"><span class="ck">✓</span>
+      <div class="info">${h(l.name)}${l.opts.length ? `<small class="muted">${h(optText(l))}</small>` : ''}${l.note ? `<small class="muted">※ ${h(l.note)}</small>` : ''}</div>
+      ${l.qty > 1 ? '<div class="qty"><button data-d="-1">−</button><span></span><button data-d="1">＋</button></div>' : ''}<div class="lp"></div></div>`).join('')}</div>
+    <div class="sum" style="margin-top:12px"><span>這次結帳</span><span id="spnow"></span></div>
+    <div class="sum muted" style="font-size:16px"><span>剩下未結</span><span id="sprest"></span></div>`,
+    [{ k: 'no', t: o.splitN ? '先不結' : '取消' }, { k: 'ok', t: '下一步：收款', cls: 'pri big' }], {
+    dismiss: false,
+    onOpen: m => {
+      paint(m);
+      m.addEventListener('click', e => {
+        const all = e.target.closest('[data-all]'), row = e.target.closest('.sp');
+        if (all) o.lines.forEach(l => { sel[l.id] = +all.dataset.all ? l.qty : 0; });
+        else if (row) {
+          const l = o.lines.find(x => x.id === row.dataset.l), d = e.target.closest('[data-d]');
+          if (d) sel[l.id] = Math.max(0, Math.min(l.qty, sel[l.id] + +d.dataset.d));
+          else if (e.target.closest('.qty')) return; // 按到加減鈕中間的數字，不要整列切換
+          else sel[l.id] = sel[l.id] ? 0 : l.qty;
+        } else return;
+        paint(m);
+      });
+    }
+  });
+  return k === 'ok' ? picked() : null;
+}
+async function checkout() {
+  const o = getOrder(V.tableId, false); if (!o || !o.lines.length) return;
+  if (await confirmUnsent(o)) await payOrder(o);
+}
+// 收款。part 是分帳時這次要付的品項；沒給就是把整桌（或剩下的）結掉。完成回傳 true
+async function payOrder(o, part) {
+  const bill = part || o.lines;
+  const split = part || o.splitN ? (o.splitN || 0) + 1 : 0;
+  const disc = part && o.disc?.type !== 'pct' ? null : o.disc; // 固定金額的整桌折扣不能每一份都折，留到最後一份
+  const st = { method: 'cash', recv: '', discType: disc?.type || 'amt', discV: disc?.v ? String(disc.v) : '' };
   const calc = () => {
-    const sub = orderSubtotal(o);
+    const sub = orderSubtotal({ lines: bill });
     const dv = +st.discV || 0;
     const disc = Math.min(sub, st.discType === 'pct' ? Math.round(sub * dv / 100) : dv);
     const total = sub - disc; const recv = +st.recv || 0;
@@ -860,9 +936,9 @@ async function checkout() {
     m.querySelectorAll('[data-pm]').forEach(b => b.classList.toggle('on', b.dataset.pm === st.method));
     m.querySelectorAll('[data-dt]').forEach(b => b.classList.toggle('on', b.dataset.dt === st.discType));
   };
-  const lines = o.lines.map(l => `<div><span>${h(l.name)} x${l.qty}${l.opts.length ? `<br><small class="muted">${h(optText(l))}</small>` : ''}</span><span>${money(lineTotal(l))}</span></div>`).join('');
+  const lines = bill.map(l => `<div><span>${h(l.name)} x${l.qty}${l.opts.length ? `<br><small class="muted">${h(optText(l))}</small>` : ''}</span><span>${money(lineTotal(l))}</span></div>`).join('');
   const t = tableById(o.tableId);
-  const k = await modal(`結帳　${t.name}　#${pad2(o.no)}`, `
+  const k = await modal(`${part ? '分帳' : '結帳'}　${t.name}　${recNo({ no: o.no, split })}`, `
     <div class="co">
       <div>
         <div class="bill" style="max-height:220px;overflow:auto;margin-bottom:10px">${lines}</div>
@@ -879,7 +955,7 @@ async function checkout() {
           <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '⌫'].map(x => `<button data-kp="${x}">${x}</button>`).join('')}</div>
         </div>
       </div>
-    </div>`, [{ k: 'no', t: '取消' }, { k: 'ok', t: '完成結帳', cls: 'pri big' }], {
+    </div>`, [{ k: 'no', t: part ? '重選品項' : '取消' }, { k: 'ok', t: '完成結帳', cls: 'pri big' }], {
     wide: true, dismiss: false,
     onOpen: m => {
       paint(m);
@@ -900,17 +976,25 @@ async function checkout() {
       if (st.method === 'cash') { if (!st.recv) st.recv = String(c.total); else if (c.change < 0) { toast('收現金額不足', true); return false; } }
     }
   });
-  if (k !== 'ok') { o.disc = st.discV ? { type: st.discType, v: +st.discV } : null; save(); return; }
+  if (k !== 'ok') { if (!part) { o.disc = st.discV ? { type: st.discType, v: +st.discV } : null; save(); } return false; }
   const c = calc();
   const rec = {
-    id: o.id, no: o.no, tableId: o.tableId, tableName: t.name, openedAt: o.openedAt, closedAt: Date.now(),
-    lines: o.lines, subtotal: c.sub, discount: c.disc, total: c.total,
+    id: part ? uid() : o.id, no: o.no, ...(split ? { split, orderId: o.id } : {}), tableId: o.tableId, tableName: t.name, openedAt: o.openedAt, closedAt: Date.now(),
+    lines: bill, subtotal: c.sub, discount: c.disc, total: c.total,
     pay: st.method === 'cash' ? { method: 'cash', received: c.recv || c.total, change: (c.recv || c.total) - c.total } : { method: 'card' },
   };
-  S.closed.push(rec); delete S.open[o.tableId]; save();
-  navigate(() => { V.screen = 'floor'; render(); });
+  S.closed.push(rec);
+  if (part) {
+    part.forEach(p => { o.lines.find(l => l.id === p.id).qty -= p.qty; });
+    o.lines = o.lines.filter(l => l.qty > 0); o.splitN = split;
+    save(); render();
+  } else {
+    delete S.open[o.tableId]; save();
+    navigate(() => { V.screen = 'floor'; render(); });
+  }
   await printJob(receiptJob(rec), '收據');
   toast(rec.pay.method === 'cash' ? `結帳完成，找零 ${money(rec.pay.change)}` : '結帳完成');
+  return true;
 }
 
 /* ---------------- 報表 ---------------- */
@@ -949,7 +1033,7 @@ function renderReports() {
       <div class="box"><h4>品項銷量</h4>${items.length ? `<table class="t"><tr><th>品項</th><th class="n">數量</th><th class="n">金額</th></tr>
         ${items.map(([n, v]) => `<tr><td>${h(n)}</td><td class="n">${v.q}</td><td class="n">${money(v.amt)}</td></tr>`).join('')}</table>` : '<div class="muted">這天沒有銷售</div>'}</div>
       <div class="box"><h4>訂單</h4>${recs.length ? `<table class="t"><tr><th>單號</th><th>桌</th><th>時間</th><th>付款</th><th class="n">金額</th><th></th></tr>
-        ${recs.map(r => `<tr class="${r.void ? 'void' : ''}"><td>#${pad2(r.no)}</td><td>${h(r.tableName)}</td><td>${hm(r.closedAt)}</td><td>${r.pay.method === 'cash' ? '現金' : '信用卡'}</td><td class="n">${money(r.total)}</td>
+        ${recs.map(r => `<tr class="${r.void ? 'void' : ''}"><td>${recNo(r)}</td><td>${h(r.tableName)}</td><td>${hm(r.closedAt)}</td><td>${r.pay.method === 'cash' ? '現金' : '信用卡'}</td><td class="n">${money(r.total)}</td>
         <td class="n">${r.void ? '<span class="muted" style="text-decoration:none">已作廢</span>' : `<button class="mini" data-act="reprint" data-id="${r.id}">補印</button> ${r.closingId ? '<span class="muted">已關帳</span>' : `<button class="mini" data-act="voidRec" data-id="${r.id}">作廢</button>`}`}</td></tr>`).join('')}</table>` : '<div class="muted">這天沒有訂單</div>'}</div>
     </div></div>`;
   $('#rday').addEventListener('change', e => { V.reportDay = e.target.value || dayKey(Date.now()); render(); });
@@ -1086,7 +1170,7 @@ async function closingEdit(id) {
     <div id="esum" style="display:grid;grid-template-columns:repeat(6,auto);gap:10px;margin-bottom:14px"></div>
     <div class="grp"><div class="gt">訂單<small>點付款方式可切換現金／信用卡</small></div>
     ${recs.length ? `<table class="t"><tr><th>單號</th><th>內容</th><th>付款</th><th class="n">折扣</th><th class="n">金額</th><th></th></tr>
-      ${draft.map((r, i) => `<tr data-r="${i}"><td>#${pad2(r.no)}<br><small class="muted">${h(r.tableName)} ${hm(r.closedAt)}</small></td><td><small>${r.lines.map(l => `${h(l.name)} x${l.qty}`).join('、')}</small></td>
+      ${draft.map((r, i) => `<tr data-r="${i}"><td>${recNo(r)}<br><small class="muted">${h(r.tableName)} ${hm(r.closedAt)}</small></td><td><small>${r.lines.map(l => `${h(l.name)} x${l.qty}`).join('、')}</small></td>
       <td><button class="mini epay" data-e="pay"></button></td><td class="n"><input class="edisc" inputmode="numeric" value="${r.discount || ''}" placeholder="0" style="width:76px;padding:8px;text-align:right;border:1px solid var(--line);border-radius:10px"></td><td class="n etot"></td><td class="n"><button class="mini evoid" data-e="void"></button></td></tr>`).join('')}</table>` : '<div class="muted">找不到這次關帳的訂單，只能修改上面的欄位。</div>'}</div>`,
     [{ k: 'no', t: '取消' }, { k: 'ok', t: '儲存調整', cls: 'pri' }], {
     wide: true, dismiss: false,
@@ -1391,9 +1475,10 @@ const ACT = {
   voidLine: b => voidLine(b.dataset.id),
   send: () => sendOrder(),
   checkout: () => checkout(),
+  split: () => splitBill(),
   moveTable: () => moveTable(),
   reprint: b => { const r = S.closed.find(x => x.id === b.dataset.id); printJob(receiptJob(r, true), '補印收據'); },
-  voidRec: async b => { const r = S.closed.find(x => x.id === b.dataset.id); if (r.closingId) return toast('已關帳的訂單請到「後台 → 關帳紀錄」調整', true); if (await ask('作廢訂單', `確定作廢 #${pad2(r.no)}（${money(r.total)}）？作廢後不算進營業額。`, '作廢', 'warn')) { r.void = true; r.voidAt = Date.now(); save(); render(); } },
+  voidRec: async b => { const r = S.closed.find(x => x.id === b.dataset.id); if (r.closingId) return toast('已關帳的訂單請到「後台 → 關帳紀錄」調整', true); if (await ask('作廢訂單', `確定作廢 ${recNo(r)}（${money(r.total)}）？作廢後不算進營業額。`, '作廢', 'warn')) { r.void = true; r.voidAt = Date.now(); save(); render(); } },
   closeDay, closingView: b => closingView(b.dataset.id), closingEdit: b => closingEdit(b.dataset.id),
   printDaily: () => printJob(dailyJob(V.reportDay), '日結單'),
   backup: () => backup(),
